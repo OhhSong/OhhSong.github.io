@@ -10,7 +10,7 @@
           document.documentElement.dataset.theme = 'light';
         }
       })();
-    </script><link rel="stylesheet" href="/_astro/_path_.Gz600PPA.css"></head> <body> <a class="skip-link" href="#main">跳到正文</a> <!-- 指针柔光层：纯装饰，跟随鼠标；触摸/减少动效时不渲染 --> <div class="ambient" data-ambient aria-hidden="true"><i data-ambient-dot></i></div> <header class="site-header"> <div class="container header-inner"> <a class="brand" href="/"> <span class="brand-mark" aria-hidden="true"><i>O</i><i>O</i></span> <span>ImsayingOhh</span> </a> <nav class="nav" aria-label="主导航"> <a class="nav-link" href="/archives/"> 文章 </a><a class="nav-link" href="/docs/"> 文档 </a><a class="nav-link" href="/tags/"> 标签 </a><a class="nav-link" href="/about/"> 关于 </a><a class="nav-link" href="/link/"> 友链 </a> </nav> <div class="header-actions"> <button class="icon-btn search-btn" type="button" data-search-open aria-label="搜索文章"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"> <circle cx="11" cy="11" r="7"></circle> <path d="m20 20-3.5-3.5"></path> </svg> </button> <dialog class="search-dialog" data-search-dialog aria-label="站内搜索"> <div class="search-panel"> <div class="search-field"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"> <circle cx="11" cy="11" r="7"></circle> <path d="m20 20-3.5-3.5"></path> </svg> <input type="search" class="search-input" placeholder="搜索标题、摘要或标签…" autocomplete="off" spellcheck="false" data-search-input> <kbd class="search-kbd">Esc</kbd> </div> <div class="search-results" data-search-results> <p class="search-hint">输入关键词开始搜索</p> </div> </div> </dialog>  <script>
+    </script><link rel="stylesheet" href="/_astro/_path_.1maM2Vih.css"></head> <body> <a class="skip-link" href="#main">跳到正文</a> <!-- 指针柔光层：纯装饰，跟随鼠标；触摸/减少动效时不渲染 --> <div class="ambient" data-ambient aria-hidden="true"><i data-ambient-dot></i></div> <!-- 2D 阅读进度带：文章页顶部，滚动时推进；纯装饰 --> <div class="progress-track" data-progress aria-hidden="true"><i data-progress-bar></i></div> <header class="site-header"> <div class="container header-inner"> <a class="brand" href="/"> <span class="brand-mark" aria-hidden="true"><i>O</i><i>O</i></span> <span>ImsayingOhh</span> </a> <nav class="nav" aria-label="主导航"> <a class="nav-link" href="/archives/"> 文章 </a><a class="nav-link" href="/docs/"> 文档 </a><a class="nav-link" href="/tags/"> 标签 </a><a class="nav-link" href="/about/"> 关于 </a><a class="nav-link" href="/link/"> 友链 </a> </nav> <div class="header-actions"> <button class="icon-btn search-btn" type="button" data-search-open aria-label="搜索文章"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"> <circle cx="11" cy="11" r="7"></circle> <path d="m20 20-3.5-3.5"></path> </svg> </button> <dialog class="search-dialog" data-search-dialog aria-label="站内搜索"> <div class="search-panel"> <div class="search-field"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"> <circle cx="11" cy="11" r="7"></circle> <path d="m20 20-3.5-3.5"></path> </svg> <input type="search" class="search-input" placeholder="搜索标题、摘要或标签…" autocomplete="off" spellcheck="false" data-search-input> <kbd class="search-kbd">Esc</kbd> </div> <div class="search-results" data-search-results> <p class="search-hint">输入关键词开始搜索</p> </div> </div> </dialog>  <script>
   (function () {
     var dialog = document.querySelector('[data-search-dialog]');
     var opener = document.querySelector('[data-search-open]');
@@ -523,6 +523,29 @@
           try { localStorage.setItem('theme', next); } catch (e) {}
           window.dispatchEvent(new CustomEvent('themechange', { detail: next }));
         });
+      })();
+    </script> <!-- 2D 阅读进度：文章页顶部，滚动时推进；reduced-motion 下不显示 --> <script>
+      (function () {
+        var bar = document.querySelector('[data-progress-bar]');
+        var wrap = document.querySelector('[data-progress]');
+        if (!bar || !wrap) return;
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        var article = document.querySelector('article .prose');
+        if (!article) return;   // 非文章页不显示
+        wrap.style.display = 'block';
+        var raf = 0;
+        function update() {
+          raf = 0;
+          var r = article.getBoundingClientRect();
+          var total = r.height - window.innerHeight;
+          var p = total > 0 ? (-r.top) / total : 0;
+          p = Math.max(0, Math.min(1, p));
+          bar.style.transform = 'scaleX(' + p.toFixed(4) + ')';
+        }
+        function onScroll() { if (!raf) raf = requestAnimationFrame(update); }
+        window.addEventListener('scroll', onScroll, { passive: true });
+        window.addEventListener('resize', onScroll, { passive: true });
+        update();
       })();
     </script> <!-- 指针柔光 + 3D 视差：reduced-motion / 触摸设备早退，离开后停 rAF --> <script>
       (function () {

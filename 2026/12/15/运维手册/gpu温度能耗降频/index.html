@@ -1,0 +1,412 @@
+<!DOCTYPE html><html lang="zh-CN"> <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GPU 温度、功耗与降频：从 nvidia-smi 的几个字段看出卡在不在状态 · ImsayingOhh</title><meta name="description" content="为什么训练跑着跑着变慢了。温度、功耗上限、时钟事件三个字段讲清 GPU 的「热」与「限」。"><link rel="canonical" href="https://ohhsong.github.io/2026/12/15/%E8%BF%90%E7%BB%B4%E6%89%8B%E5%86%8C/gpu%E6%B8%A9%E5%BA%A6%E8%83%BD%E8%80%97%E9%99%8D%E9%A2%91/"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="alternate" type="application/rss+xml" title="ImsayingOhh" href="/rss.xml"><meta name="author" content="Ohh"><meta name="theme-color" content="#F7F4ED"><meta property="og:type" content="article"><meta property="og:title" content="GPU 温度、功耗与降频：从 nvidia-smi 的几个字段看出卡在不在状态 · ImsayingOhh"><meta property="og:description" content="为什么训练跑着跑着变慢了。温度、功耗上限、时钟事件三个字段讲清 GPU 的「热」与「限」。"><meta property="og:url" content="https://ohhsong.github.io/2026/12/15/%E8%BF%90%E7%BB%B4%E6%89%8B%E5%86%8C/gpu%E6%B8%A9%E5%BA%A6%E8%83%BD%E8%80%97%E9%99%8D%E9%A2%91/"><meta property="og:image" content="https://ohhsong.github.io/img/TX.webp"><meta property="og:site_name" content="ImsayingOhh"><meta property="og:locale" content="zh_CN"><meta name="twitter:card" content="summary_large_image"><script>
+      (function () {
+        try {
+          var forced = new URLSearchParams(location.search).get('theme');
+          var stored = localStorage.getItem('theme');
+          var theme = forced || stored || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+          if (forced === 'dark' || forced === 'light') localStorage.setItem('theme', forced);
+          document.documentElement.dataset.theme = theme;
+        } catch (e) {
+          document.documentElement.dataset.theme = 'light';
+        }
+      })();
+    </script><link rel="stylesheet" href="/_astro/_path_.1maM2Vih.css"></head> <body> <a class="skip-link" href="#main">跳到正文</a> <!-- 指针柔光层：纯装饰，跟随鼠标；触摸/减少动效时不渲染 --> <div class="ambient" data-ambient aria-hidden="true"><i data-ambient-dot></i></div> <!-- 2D 阅读进度带：文章页顶部，滚动时推进；纯装饰 --> <div class="progress-track" data-progress aria-hidden="true"><i data-progress-bar></i></div> <header class="site-header"> <div class="container header-inner"> <a class="brand" href="/"> <span class="brand-mark" aria-hidden="true"><i>O</i><i>O</i></span> <span>ImsayingOhh</span> </a> <nav class="nav" aria-label="主导航"> <a class="nav-link" href="/archives/"> 文章 </a><a class="nav-link" href="/docs/"> 文档 </a><a class="nav-link" href="/tags/"> 标签 </a><a class="nav-link" href="/about/"> 关于 </a><a class="nav-link" href="/link/"> 友链 </a> </nav> <div class="header-actions"> <button class="icon-btn search-btn" type="button" data-search-open aria-label="搜索文章"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"> <circle cx="11" cy="11" r="7"></circle> <path d="m20 20-3.5-3.5"></path> </svg> </button> <dialog class="search-dialog" data-search-dialog aria-label="站内搜索"> <div class="search-panel"> <div class="search-field"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"> <circle cx="11" cy="11" r="7"></circle> <path d="m20 20-3.5-3.5"></path> </svg> <input type="search" class="search-input" placeholder="搜索标题、摘要或标签…" autocomplete="off" spellcheck="false" data-search-input> <kbd class="search-kbd">Esc</kbd> </div> <div class="search-results" data-search-results> <p class="search-hint">输入关键词开始搜索</p> </div> </div> </dialog>  <script>
+  (function () {
+    var dialog = document.querySelector('[data-search-dialog]');
+    var opener = document.querySelector('[data-search-open]');
+    var input = document.querySelector('[data-search-input]');
+    var results = document.querySelector('[data-search-results]');
+    if (!dialog || !opener || !input || !results) return;
+
+    var index = null;
+    var loading = null;
+
+    function load() {
+      if (index) return Promise.resolve(index);
+      if (loading) return loading;
+      loading = fetch('/search.json')
+        .then(function (r) { return r.json(); })
+        .then(function (data) { index = data; return data; })
+        .catch(function () { index = []; return index; });
+      return loading;
+    }
+
+    function score(item, terms) {
+      var haystack = [item.title, item.description, item.tags.join(' '), item.categories.join(' ')]
+        .join(' ')
+        .toLowerCase();
+      var ok = terms.every(function (t) { return haystack.indexOf(t) >= 0; });
+      if (!ok) return -1;
+      var s = 0;
+      terms.forEach(function (t) {
+        if (item.title.toLowerCase().indexOf(t) >= 0) s += 3;
+        if (item.description.toLowerCase().indexOf(t) >= 0) s += 1;
+      });
+      return s;
+    }
+
+    function render(query) {
+      var q = query.trim().toLowerCase();
+      if (!q) {
+        results.innerHTML = '<p class="search-hint">输入关键词开始搜索</p>';
+        return;
+      }
+      var terms = q.split(/\s+/).filter(Boolean);
+      var hits = (index || [])
+        .map(function (item) { return { item: item, s: score(item, terms) }; })
+        .filter(function (x) { return x.s >= 0; })
+        .sort(function (a, b) { return b.s - a.s; })
+        .slice(0, 8);
+
+      if (!hits.length) {
+        results.innerHTML = '<p class="search-empty">没有找到匹配的文章</p>';
+        return;
+      }
+
+      results.innerHTML = hits
+        .map(function (x, i) {
+          var item = x.item;
+          return (
+            '<a class="search-item' + (i === 0 ? ' active' : '') + '" href="' + item.url + '">' +
+            '<span class="search-item-title">' + escapeHtml(item.title) + '</span>' +
+            (item.description ? '<span class="search-item-desc">' + escapeHtml(item.description) + '</span>' : '') +
+            '<span class="search-item-meta">' + item.date + ' · ' + escapeHtml(item.categories.join(' / ') || '未分类') + '</span>' +
+            '</a>'
+          );
+        })
+        .join('');
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+
+    function open() {
+      dialog.showModal();
+      load().then(function () { render(input.value); });
+      setTimeout(function () { input.focus(); }, 30);
+    }
+
+    opener.addEventListener('click', open);
+
+    input.addEventListener('input', function () { render(input.value); });
+
+    input.addEventListener('keydown', function (e) {
+      var items = Array.prototype.slice.call(results.querySelectorAll('.search-item'));
+      if (!items.length) return;
+      var current = items.findIndex(function (el) { return el.classList.contains('active'); });
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        var next = e.key === 'ArrowDown' ? (current + 1) % items.length : (current - 1 + items.length) % items.length;
+        items.forEach(function (el) { el.classList.remove('active'); });
+        items[next].classList.add('active');
+        items[next].scrollIntoView({ block: 'nearest' });
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        window.location.href = items[Math.max(current, 0)].getAttribute('href');
+      }
+    });
+
+    dialog.addEventListener('click', function (e) {
+      if (e.target === dialog) dialog.close();
+    });
+
+    document.addEventListener('keydown', function (e) {
+      var isTyping = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+      if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !isTyping)) {
+        e.preventDefault();
+        open();
+      }
+    });
+  })();
+</script> <a class="icon-btn" href="https://github.com/OhhSong" target="_blank" rel="noopener noreferrer" aria-label="GitHub"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">    <path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.9a3.4 3.4 0 0 0-.9-2.6c3-.3 6.2-1.5 6.2-6.7A5.2 5.2 0 0 0 18.9 3 4.9 4.9 0 0 0 18.8 0S17.6-.4 15 1.3a13.4 13.4 0 0 0-6 0C6.4-.4 5.2 0 5.2 0a4.9 4.9 0 0 0-.1 3A5.2 5.2 0 0 0 3.7 6.8c0 5.2 3.2 6.4 6.2 6.7a3.4 3.4 0 0 0-.9 2.6V22"></path>    </svg> </a> <button class="icon-btn" type="button" data-theme-toggle aria-label="切换深色模式"> <span class="icon-sun"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">  <circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>      </svg></span> <span class="icon-moon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">   <path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.8 6.8 0 0 0 10.5 10.5Z"></path>     </svg></span> </button> </div> </div> </header> <main id="main">  <article> <header class="post-header"> <div class="container"> <nav class="breadcrumb" aria-label="面包屑">  <a href="/">首页</a> <span>/</span> <a href="/docs/">文档</a> <span>/</span> <a href="/docs/ai-compute/">AI 算力与 GPU</a>  </nav> <h1 class="post-title">GPU 温度、功耗与降频：从 nvidia-smi 的几个字段看出卡在不在状态</h1> <p class="post-desc">为什么训练跑着跑着变慢了。温度、功耗上限、时钟事件三个字段讲清 GPU 的「热」与「限」。</p> <div class="post-meta"> <time datetime="2026-12-15T04:40:00.000Z">2026年12月15日</time> <span class="dot" aria-hidden="true"></span> <span>3 分钟阅读</span>  <span class="dot" aria-hidden="true"></span> <a class="tag" href="/categories/%E8%BF%90%E7%BB%B4%E6%89%8B%E5%86%8C/">运维手册</a> <a class="tag" href="/tags/GPU/">GPU</a><a class="tag" href="/tags/%E6%B8%A9%E5%BA%A6/">温度</a><a class="tag" href="/tags/%E5%8A%9F%E8%80%97/">功耗</a><a class="tag" href="/tags/%E9%99%8D%E9%A2%91/">降频</a>  <span class="dot" aria-hidden="true"></span> <a class="tag" href="/docs/ai-compute/">AI 算力与 GPU</a>  </div> </div> </header> <div class="container">  <div class="post-layout"> <div class="prose"> <h2 id="一句话定位">一句话定位</h2>
+<p>GPU 会不会「越跑越慢」？会。当温度撞到上限或者功耗撞到上限，驱动会<strong>主动降频</strong>来保护硬件。它不是故障，但会让训练变慢——而且 <code>nvidia-smi</code> 的摘要表里看不出来。这篇讲怎么读这几个字段。</p>
+<h2 id="三个核心读数">三个核心读数</h2>
+<h3 id="1-温度">1. 温度</h3>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#FFC799">nvidia-smi</span><span style="color:#99FFE4"> --query-gpu=temperature.gpu</span><span style="color:#99FFE4"> --format=csv</span></span></code></pre>
+<p>本机实测空闲状态：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="text"><code><span class="line"><span>temperature.gpu [C]</span></span>
+<span class="line"><span>44.53</span></span></code></pre>
+<p>卡有个 <code>T.Limit</code>（热限温度），到那里就会开始降频。这个值因卡而异，在 <code>nvidia-smi -q</code> 里能看到。</p>
+<h3 id="2-功耗与功耗上限">2. 功耗与功耗上限</h3>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#FFC799">nvidia-smi</span><span style="color:#99FFE4"> --query-gpu=power.draw,power.limit,power.max_limit</span><span style="color:#99FFE4"> --format=csv</span></span></code></pre>
+<p>本机：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="text"><code><span class="line"><span>power.draw [W], power.limit [W], power.max_limit [W]</span></span>
+<span class="line"><span>55.06, 360.00, 450.00</span></span></code></pre>
+<ul>
+<li><code>power.draw</code>：当前实时功耗。</li>
+<li><code>power.limit</code>：当前设定的上限（可调）。</li>
+<li><code>power.max_limit</code>：这张卡允许的最大上限。</li>
+</ul>
+<p><strong>空闲时功耗是「基础功耗」</strong>（本机约 55~60 W），跑满时会逼近 <code>power.limit</code>。所以「功耗高不高」要和「利用率」对照看。</p>
+<h3 id="3-时钟事件clocks-event-reasons">3. 时钟事件（Clocks Event Reasons）</h3>
+<p>这是最直接的「有没有降频」证据：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#FFC799">nvidia-smi</span><span style="color:#99FFE4"> --query-gpu=clocks_event_reasons.sw_power_cap,clocks_event_reasons.sw_thermal_slowdown</span><span style="color:#99FFE4"> --format=csv</span></span></code></pre>
+<p>或者看完整段：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#FFC799">nvidia-smi</span><span style="color:#99FFE4"> -q</span><span style="color:#99FFE4"> -d</span><span style="color:#99FFE4"> PERFORMANCE</span></span></code></pre>
+<p>会列出各种事件原因，常见的有：</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>事件</th><th>含义</th></tr></thead><tbody><tr><td><code>SW Power Cap</code></td><td>撞到功耗上限而降频</td></tr><tr><td><code>SW Thermal Slowdown</code></td><td>温度过高降频</td></tr><tr><td><code>HW Thermal Slowdown</code></td><td>硬件级温度保护</td></tr><tr><td><code>SW Power Brake</code></td><td>功耗刹车</td></tr></tbody></table>
+<p>全部显示 <code>Not Active</code> 说明没有降频；有 <code>Active</code> 就是被限了。</p>
+<p>我本机 <code>nvidia-smi -q -d PERFORMANCE</code> 的实测输出（节选）：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="text"><code><span class="line"><span>    Performance State                                  : P3</span></span>
+<span class="line"><span>    Clocks Event Reasons</span></span>
+<span class="line"><span>        Idle                                           : Not Active</span></span>
+<span class="line"><span>        Applications Clocks Setting                    : Not Active</span></span>
+<span class="line"><span>        SW Power Cap                                   : Not Active</span></span>
+<span class="line"><span>        HW Slowdown                                    : Not Active</span></span>
+<span class="line"><span>            HW Thermal Slowdown                        : Not Active</span></span>
+<span class="line"><span>            HW Power Brake Slowdown                    : Not Active</span></span>
+<span class="line"><span>        Sync Boost                                     : Not Active</span></span>
+<span class="line"><span>        SW Thermal Slowdown                            : Not Active</span></span>
+<span class="line"><span>        Display Clock Setting                          : Not Active</span></span>
+<span class="line"><span>        Board Limit                                    : Not Active</span></span>
+<span class="line"><span>        Reliability                                    : Active</span></span></code></pre>
+<p>这里值得留意的两点：<strong><code>SW Power Cap</code> 和 <code>SW Thermal Slowdown</code> 都是 <code>Not Active</code></strong>（没撞功耗上限、没热降频），但 <strong><code>Reliability</code> 是 <code>Active</code></strong>。<code>Reliability</code> 是 NVIDIA 用来标记「这张卡当前处于某种可靠性保护状态」的位，消费卡上偶尔会看到它，不代表故障——但它是「当前并非所有时钟事件原因都为 Not Active」的一个提醒：<strong>读这一段不能只看一行，要整段看</strong>。</p>
+<p>另外还能看到累计计数 <code>SW Power Capping: 14847420 us</code>（约 14.8 秒）——表示启动以来曾经有过累计的降频时间。</p>
+<h2 id="用-dmon-看连续变化">用 dmon 看连续变化</h2>
+<p>单次查询不够，要看一段时间的变化：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#FFC799">nvidia-smi</span><span style="color:#99FFE4"> dmon</span><span style="color:#99FFE4"> -s</span><span style="color:#99FFE4"> pucvmet</span><span style="color:#99FFE4"> -d</span><span style="color:#FFC799"> 1</span><span style="color:#99FFE4"> -c</span><span style="color:#FFC799"> 30</span></span></code></pre>
+<p>输出里的 <code>pviol</code> 和 <code>tviol</code> 两列就是降频标志：<code>pviol</code> 功耗违例、<code>tviol</code> 温度违例。正常应为 0。</p>
+<p>本机两行实测：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="text"><code><span class="line"><span># gpu    pwr  gtemp  mtemp     sm    mem  ...  pviol  tviol</span></span>
+<span class="line"><span>    0     54     45      -      4      5  ...      0      0</span></span>
+<span class="line"><span>    0     54     45      -      4      5  ...      0      0</span></span></code></pre>
+<h2 id="常见问题">常见问题</h2>
+<p><strong>训练越跑越慢，是卡的问题吗？</strong> 先看 <code>dmon</code> 的 <code>pviol</code>/<code>tviol</code> 是否有值。有就是降频，要查散热或功耗设置。没有的话，慢的原因在别处（通信、数据加载、被别人抢）。</p>
+<p><strong>机房温度高会影响吗。</strong> 会。进风温度高，卡更容易撞温度上限。数据中心卡的散热设计是配合机房环境的，室温异常要先解决。</p>
+<p><strong>要不要手动调功耗上限。</strong> 一般来说不建议。除非明确知道散热余量，随意调高 <code>power.limit</code> 只会让卡更热更容易降频。调整它需要评估散热与电源。</p>
+<p><strong>怎么知道有没有开始降频，提前预警。</strong> 监控里采 <code>DCGM_FI_DEV_GPU_TEMP</code> 和 <code>DCGM_FI_DEV_POWER_USAGE</code>，设「温度超过 80℃ 持续 5 分钟」之类规则；或者直接采 <code>clocks_event_reasons</code>。</p>
+<h2 id="我的实测">我的实测</h2>
+<p>在本机 RTX 5080 上，我记录到：</p>
+<ul>
+<li>空闲功耗约 55<del>60 W，温度 44</del>45℃。</li>
+<li><code>power.limit</code> 360 W、<code>max_limit</code> 450 W。</li>
+<li><code>SW Power Cap</code> 与 <code>SW Thermal Slowdown</code> 均为 <code>Not Active</code>；<code>Reliability</code> 为 <code>Active</code>（消费卡上常见，不代表故障）。</li>
+<li>累计降频计数 14847420 us（约 14.8 秒，来自之前某次负载）。</li>
+<li>dmon 连续采样中 <code>pviol</code>/<code>tviol</code> 均为 0。</li>
+</ul>
+<p>这些数据只是消费卡的空载状态，不代表数据中心的满载状态。但读数的含义与判断方法是通用的。</p>
+<h2 id="总结">总结</h2>
+<p>看 GPU 有没有「在状态」，三个字段：<strong>温度（撞没撞 T.Limit）、功耗（撞没撞 power.limit）、时钟事件（有没有 Active 的降频原因）</strong>。单次 <code>nvidia-smi</code> 看不出来，要用 <code>nvidia-smi -q -d PERFORMANCE</code> 或 <code>dmon</code> 的 <code>pviol</code>/<code>tviol</code> 列。</p>
+<p>下一篇是这组算力文档的收尾：<strong>把前面几篇串起来——一张 GPU 节点故障的排障路径图。</strong></p> <nav class="post-nav" aria-label="上下篇"> <a href="/2026/12/15/运维手册/gpu显存告警处置/"> <span class="label">← 上一篇</span> <span class="title">GPU 显存告警处置 SOP：从「显存快满了」到定位到进程</span> </a> <a class="next" href="/2026/12/15/运维手册/gpu排障路径图/"> <span class="label">下一篇 →</span> <span class="title">GPU 节点排障路径图：从「训练报错」反推到哪一层</span> </a> </nav> <nav class="doc-related" aria-label="同分类文档"> <p class="doc-related-title">「AI 算力与 GPU」其他文档</p> <ul> <li><a href="/2026/12/15/运维手册/gpu服务器交付验收/">GPU 服务器交付验收清单：从 nvidia-smi 到一次压测</a></li><li><a href="/2026/12/15/运维手册/dcgm-gpu监控接入/">用 DCGM 把 GPU 指标接进 Zabbix 与 Prometheus</a></li><li><a href="/2026/12/15/运维手册/nvlink入门/">NVLink 入门：它和 PCIe、InfiniBand 到底什么关系</a></li><li><a href="/2026/12/15/运维手册/infiniband-rdma巡检/">InfiniBand 与 RDMA：跨机训练的通信底座怎么巡检</a></li><li><a href="/2026/12/15/运维手册/nccl通信排障/">NCCL 通信排障：NCCL_DEBUG=INFO 里能读出什么</a></li><li><a href="/2026/12/15/运维手册/训练任务可观测/">训练任务黑盒可观测：GPU 利用率、显存、checkpoint 怎么看</a></li> </ul> </nav> <section class="comments" id="comments"> <h2 class="comments-title">评论</h2> <div class="giscus" data-giscus data-repo="OhhSong/OhhSong.github.io" data-repo-id="R_kgDOLEEmVg" data-category="Announcements" data-category-id="DIC_kwDOLEEmVs4DJLgE" data-mapping="pathname" data-reactions-enabled="1" data-input-position="top" data-lang="zh-CN" data-loading="lazy"> <p style="color: var(--muted); font-size: .9rem">正在加载评论…</p> </div> </section> <script>
+  (function () {
+    var host = document.querySelector('[data-giscus]');
+    if (!host) return;
+
+    function currentTheme() {
+      return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    }
+
+    function mount() {
+      if (host.dataset.mounted) return;
+      host.dataset.mounted = '1';
+      host.innerHTML = '';
+      var s = document.createElement('script');
+      s.src = 'https://giscus.app/client.js';
+      s.async = true;
+      s.crossOrigin = 'anonymous';
+      s.setAttribute('data-repo', host.dataset.repo);
+      s.setAttribute('data-repo-id', host.dataset.repoId);
+      s.setAttribute('data-category', host.dataset.category);
+      s.setAttribute('data-category-id', host.dataset.categoryId);
+      s.setAttribute('data-mapping', host.dataset.mapping);
+      s.setAttribute('data-reactions-enabled', host.dataset.reactionsEnabled);
+      s.setAttribute('data-input-position', host.dataset.inputPosition);
+      s.setAttribute('data-lang', host.dataset.lang);
+      s.setAttribute('data-theme', currentTheme());
+      s.setAttribute('data-loading', 'lazy');
+      host.appendChild(s);
+    }
+
+    if ('IntersectionObserver' in window) {
+      var io = new IntersectionObserver(
+        function (entries) {
+          if (entries.some(function (e) { return e.isIntersecting; })) {
+            io.disconnect();
+            mount();
+          }
+        },
+        { rootMargin: '400px 0px' }
+      );
+      io.observe(host);
+    } else {
+      mount();
+    }
+
+    window.addEventListener('themechange', function (e) {
+      var frame = document.querySelector('iframe.giscus-frame');
+      if (!frame) return;
+      frame.contentWindow.postMessage(
+        { giscus: { setConfig: { theme: e.detail === 'dark' ? 'dark' : 'light' } } },
+        'https://giscus.app'
+      );
+    });
+  })();
+</script> </div> <nav class="toc" aria-label="目录" data-toc><p class="toc-title">目录</p><ol><li class="depth-2"><a href="#一句话定位">一句话定位</a></li><li class="depth-2"><a href="#三个核心读数">三个核心读数</a></li><li class="depth-3"><a href="#1-温度">1. 温度</a></li><li class="depth-3"><a href="#2-功耗与功耗上限">2. 功耗与功耗上限</a></li><li class="depth-3"><a href="#3-时钟事件clocks-event-reasons">3. 时钟事件（Clocks Event Reasons）</a></li><li class="depth-2"><a href="#用-dmon-看连续变化">用 dmon 看连续变化</a></li><li class="depth-2"><a href="#常见问题">常见问题</a></li><li class="depth-2"><a href="#我的实测">我的实测</a></li><li class="depth-2"><a href="#总结">总结</a></li></ol></nav><script>
+  (function () {
+    var nav = document.querySelector('[data-toc]');
+    if (!nav) return;
+    var links = Array.from(nav.querySelectorAll('a'));
+    var targets = links
+      .map(function (a) {
+        var id = decodeURIComponent(a.getAttribute('href').slice(1));
+        return document.getElementById(id);
+      })
+      .filter(Boolean);
+    if (!targets.length) return;
+
+    var observer = new IntersectionObserver(
+      function (entries) {
+        entries.forEach(function (entry) {
+          if (!entry.isIntersecting) return;
+          links.forEach(function (a) {
+            a.classList.toggle('active', a.getAttribute('href') === '#' + entry.target.id);
+          });
+        });
+      },
+      { rootMargin: '-96px 0px -70% 0px', threshold: 0 }
+    );
+    targets.forEach(function (t) { observer.observe(t); });
+  })();
+</script> </div> </div> </article>  </main> <footer class="site-footer"> <div class="container"> <div class="footer-grid"> <div> <p class="footer-brand">ImsayingOhh</p> <p class="footer-note">2022 年开始写，前两年是学生时期的笔记，之后多是工作里遇到的运维问题。副题「椿萱并茂，棠棣同馨」出自《诗经》，说的是家人安好。🍊</p> </div> <div> <p class="footer-title">浏览</p> <div class="footer-links"> <a href="/">首页</a> <a href="/archives/">归档</a> <a href="/tags/">标签</a> <a href="/about/">关于</a> </div> </div> <div> <p class="footer-title">联系</p> <div class="footer-links"> <a href="https://github.com/OhhSong" target="_blank" rel="noopener noreferrer"> GitHub </a><a href="mailto:2727125213@qq.com" rel="noopener noreferrer"> 邮箱 </a><a href="/rss.xml" rel="noopener noreferrer"> RSS </a> </div> </div> </div> <div class="footer-bottom"> <span>© 2024–2026 Ohh</span> <span>Astro 5 静态生成 · 无广告 · 源码在 <a href="https://github.com/OhhSong" target="_blank" rel="noopener noreferrer">GitHub</a></span> </div> </div> </footer> <script>
+      (function () {
+        var btn = document.querySelector('[data-theme-toggle]');
+        if (!btn) return;
+        btn.addEventListener('click', function () {
+          var root = document.documentElement;
+          var next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+          root.dataset.theme = next;
+          try { localStorage.setItem('theme', next); } catch (e) {}
+          window.dispatchEvent(new CustomEvent('themechange', { detail: next }));
+        });
+      })();
+    </script> <!-- 2D 阅读进度：文章页顶部，滚动时推进；reduced-motion 下不显示 --> <script>
+      (function () {
+        var bar = document.querySelector('[data-progress-bar]');
+        var wrap = document.querySelector('[data-progress]');
+        if (!bar || !wrap) return;
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        var article = document.querySelector('article .prose');
+        if (!article) return;   // 非文章页不显示
+        wrap.style.display = 'block';
+        var raf = 0;
+        function update() {
+          raf = 0;
+          var r = article.getBoundingClientRect();
+          var total = r.height - window.innerHeight;
+          var p = total > 0 ? (-r.top) / total : 0;
+          p = Math.max(0, Math.min(1, p));
+          bar.style.transform = 'scaleX(' + p.toFixed(4) + ')';
+        }
+        function onScroll() { if (!raf) raf = requestAnimationFrame(update); }
+        window.addEventListener('scroll', onScroll, { passive: true });
+        window.addEventListener('resize', onScroll, { passive: true });
+        update();
+      })();
+    </script> <!-- 指针柔光 + 3D 视差：reduced-motion / 触摸设备早退，离开后停 rAF --> <script>
+      (function () {
+        var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        var fine = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+        if (reduced || !fine) return;
+
+        // 背景柔光：位置带阻尼，速度驱动缩放（上限 1.48）
+        var layer = document.querySelector('[data-ambient]');
+        var dot = document.querySelector('[data-ambient-dot]');
+        if (layer && dot) {
+          layer.classList.add('is-on');
+          var tx = window.innerWidth / 2, ty = window.innerHeight * 0.35;
+          var cx = tx, cy = ty, vx = 0, vy = 0, lastX = tx, lastY = ty, scale = 1, raf = 0;
+
+          function onMove(e) {
+            if (!layer.classList.contains('is-live')) {
+              cx = tx = e.clientX; cy = ty = e.clientY;
+              layer.classList.add('is-live');
+            }
+            vx = vx * 0.82 + (e.clientX - lastX) * 0.18;
+            vy = vy * 0.82 + (e.clientY - lastY) * 0.18;
+            lastX = e.clientX; lastY = e.clientY;
+            tx = e.clientX; ty = e.clientY;
+            if (!raf) raf = requestAnimationFrame(tick);
+          }
+
+          function tick() {
+            raf = 0;
+            cx += (tx - cx) * 0.14;
+            cy += (ty - cy) * 0.14;
+            var speed = Math.min(Math.hypot(vx, vy), 40);
+            var target = 1 + speed * 0.012;
+            scale += (target - scale) * 0.1;
+            dot.style.transform = 'translate3d(' + cx.toFixed(1) + 'px,' + cy.toFixed(1) + 'px,0) scale(' + scale.toFixed(3) + ')';
+            var settled = Math.abs(tx - cx) < 0.4 && Math.abs(ty - cy) < 0.4 && Math.abs(target - scale) < 0.004;
+            if (settled) {
+              scale = 1;
+              dot.style.transform = 'translate3d(' + cx.toFixed(1) + 'px,' + cy.toFixed(1) + 'px,0) scale(1)';
+              vx = 0; vy = 0;
+              return;
+            }
+            raf = requestAnimationFrame(tick);
+          }
+
+          window.addEventListener('pointermove', onMove, { passive: true });
+          window.addEventListener('pointerdown', onMove, { passive: true });
+        }
+
+        // 首屏活页叠册：指针视差
+        var stage = document.querySelector('.stack-stage');
+        var stack = document.querySelector('[data-stack]');
+        if (stage && stack) {
+          var sRaf = 0, sx = 0, sy = 0;
+          function sApply() { sRaf = 0; stack.style.setProperty('--rx', sx.toFixed(2) + 'deg'); stack.style.setProperty('--ry', sy.toFixed(2) + 'deg'); }
+          stage.addEventListener('pointermove', function (e) {
+            var r = stage.getBoundingClientRect();
+            sx = ((e.clientX - r.left) / r.width - 0.5) * 14;
+            sy = -((e.clientY - r.top) / r.height - 0.5) * 10;
+            if (!sRaf) sRaf = requestAnimationFrame(sApply);
+          });
+          stage.addEventListener('pointerleave', function () { sx = 0; sy = 0; if (!sRaf) sRaf = requestAnimationFrame(sApply); });
+        }
+
+        // 图版浮起卡：指针经过时轻微转向
+        Array.prototype.forEach.call(document.querySelectorAll('.cover-3d'), function (wrap) {
+          var card = wrap.querySelector('.featured-media') || wrap.querySelector('.cover');
+          if (!card) return;
+          var cRaf = 0, cx2 = 0, cy2 = 0;
+          function cApply() { cRaf = 0; card.style.setProperty('--cx', cx2.toFixed(2) + 'deg'); card.style.setProperty('--cy', cy2.toFixed(2) + 'deg'); }
+          wrap.addEventListener('pointermove', function (e) {
+            var r = wrap.getBoundingClientRect();
+            cx2 = ((e.clientX - r.left) / r.width - 0.5) * 11;
+            cy2 = -((e.clientY - r.top) / r.height - 0.5) * 8;
+            if (!cRaf) cRaf = requestAnimationFrame(cApply);
+          });
+          wrap.addEventListener('pointerleave', function () { cx2 = 0; cy2 = 0; if (!cRaf) cRaf = requestAnimationFrame(cApply); });
+        });
+      })();
+    </script> </body> </html>

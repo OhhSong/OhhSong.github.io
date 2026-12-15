@@ -1,0 +1,434 @@
+<!DOCTYPE html><html lang="zh-CN"> <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>NCCL 通信排障：NCCL_DEBUG=INFO 里能读出什么 · ImsayingOhh</title><meta name="description" content="多卡训练变慢或卡住时，第一件事不是重启。读一遍 NCCL 的拓扑日志，能定位到具体是哪个环节。"><link rel="canonical" href="https://ohhsong.github.io/2026/12/15/%E8%BF%90%E7%BB%B4%E6%89%8B%E5%86%8C/nccl%E9%80%9A%E4%BF%A1%E6%8E%92%E9%9A%9C/"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="alternate" type="application/rss+xml" title="ImsayingOhh" href="/rss.xml"><meta name="author" content="Ohh"><meta name="theme-color" content="#F7F4ED"><meta property="og:type" content="article"><meta property="og:title" content="NCCL 通信排障：NCCL_DEBUG=INFO 里能读出什么 · ImsayingOhh"><meta property="og:description" content="多卡训练变慢或卡住时，第一件事不是重启。读一遍 NCCL 的拓扑日志，能定位到具体是哪个环节。"><meta property="og:url" content="https://ohhsong.github.io/2026/12/15/%E8%BF%90%E7%BB%B4%E6%89%8B%E5%86%8C/nccl%E9%80%9A%E4%BF%A1%E6%8E%92%E9%9A%9C/"><meta property="og:image" content="https://ohhsong.github.io/img/TX.webp"><meta property="og:site_name" content="ImsayingOhh"><meta property="og:locale" content="zh_CN"><meta name="twitter:card" content="summary_large_image"><script>
+      (function () {
+        try {
+          var forced = new URLSearchParams(location.search).get('theme');
+          var stored = localStorage.getItem('theme');
+          var theme = forced || stored || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+          if (forced === 'dark' || forced === 'light') localStorage.setItem('theme', forced);
+          document.documentElement.dataset.theme = theme;
+        } catch (e) {
+          document.documentElement.dataset.theme = 'light';
+        }
+      })();
+    </script><link rel="stylesheet" href="/_astro/_path_.1maM2Vih.css"></head> <body> <a class="skip-link" href="#main">跳到正文</a> <!-- 指针柔光层：纯装饰，跟随鼠标；触摸/减少动效时不渲染 --> <div class="ambient" data-ambient aria-hidden="true"><i data-ambient-dot></i></div> <!-- 2D 阅读进度带：文章页顶部，滚动时推进；纯装饰 --> <div class="progress-track" data-progress aria-hidden="true"><i data-progress-bar></i></div> <header class="site-header"> <div class="container header-inner"> <a class="brand" href="/"> <span class="brand-mark" aria-hidden="true"><i>O</i><i>O</i></span> <span>ImsayingOhh</span> </a> <nav class="nav" aria-label="主导航"> <a class="nav-link" href="/archives/"> 文章 </a><a class="nav-link" href="/docs/"> 文档 </a><a class="nav-link" href="/tags/"> 标签 </a><a class="nav-link" href="/about/"> 关于 </a><a class="nav-link" href="/link/"> 友链 </a> </nav> <div class="header-actions"> <button class="icon-btn search-btn" type="button" data-search-open aria-label="搜索文章"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"> <circle cx="11" cy="11" r="7"></circle> <path d="m20 20-3.5-3.5"></path> </svg> </button> <dialog class="search-dialog" data-search-dialog aria-label="站内搜索"> <div class="search-panel"> <div class="search-field"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"> <circle cx="11" cy="11" r="7"></circle> <path d="m20 20-3.5-3.5"></path> </svg> <input type="search" class="search-input" placeholder="搜索标题、摘要或标签…" autocomplete="off" spellcheck="false" data-search-input> <kbd class="search-kbd">Esc</kbd> </div> <div class="search-results" data-search-results> <p class="search-hint">输入关键词开始搜索</p> </div> </div> </dialog>  <script>
+  (function () {
+    var dialog = document.querySelector('[data-search-dialog]');
+    var opener = document.querySelector('[data-search-open]');
+    var input = document.querySelector('[data-search-input]');
+    var results = document.querySelector('[data-search-results]');
+    if (!dialog || !opener || !input || !results) return;
+
+    var index = null;
+    var loading = null;
+
+    function load() {
+      if (index) return Promise.resolve(index);
+      if (loading) return loading;
+      loading = fetch('/search.json')
+        .then(function (r) { return r.json(); })
+        .then(function (data) { index = data; return data; })
+        .catch(function () { index = []; return index; });
+      return loading;
+    }
+
+    function score(item, terms) {
+      var haystack = [item.title, item.description, item.tags.join(' '), item.categories.join(' ')]
+        .join(' ')
+        .toLowerCase();
+      var ok = terms.every(function (t) { return haystack.indexOf(t) >= 0; });
+      if (!ok) return -1;
+      var s = 0;
+      terms.forEach(function (t) {
+        if (item.title.toLowerCase().indexOf(t) >= 0) s += 3;
+        if (item.description.toLowerCase().indexOf(t) >= 0) s += 1;
+      });
+      return s;
+    }
+
+    function render(query) {
+      var q = query.trim().toLowerCase();
+      if (!q) {
+        results.innerHTML = '<p class="search-hint">输入关键词开始搜索</p>';
+        return;
+      }
+      var terms = q.split(/\s+/).filter(Boolean);
+      var hits = (index || [])
+        .map(function (item) { return { item: item, s: score(item, terms) }; })
+        .filter(function (x) { return x.s >= 0; })
+        .sort(function (a, b) { return b.s - a.s; })
+        .slice(0, 8);
+
+      if (!hits.length) {
+        results.innerHTML = '<p class="search-empty">没有找到匹配的文章</p>';
+        return;
+      }
+
+      results.innerHTML = hits
+        .map(function (x, i) {
+          var item = x.item;
+          return (
+            '<a class="search-item' + (i === 0 ? ' active' : '') + '" href="' + item.url + '">' +
+            '<span class="search-item-title">' + escapeHtml(item.title) + '</span>' +
+            (item.description ? '<span class="search-item-desc">' + escapeHtml(item.description) + '</span>' : '') +
+            '<span class="search-item-meta">' + item.date + ' · ' + escapeHtml(item.categories.join(' / ') || '未分类') + '</span>' +
+            '</a>'
+          );
+        })
+        .join('');
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+
+    function open() {
+      dialog.showModal();
+      load().then(function () { render(input.value); });
+      setTimeout(function () { input.focus(); }, 30);
+    }
+
+    opener.addEventListener('click', open);
+
+    input.addEventListener('input', function () { render(input.value); });
+
+    input.addEventListener('keydown', function (e) {
+      var items = Array.prototype.slice.call(results.querySelectorAll('.search-item'));
+      if (!items.length) return;
+      var current = items.findIndex(function (el) { return el.classList.contains('active'); });
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        var next = e.key === 'ArrowDown' ? (current + 1) % items.length : (current - 1 + items.length) % items.length;
+        items.forEach(function (el) { el.classList.remove('active'); });
+        items[next].classList.add('active');
+        items[next].scrollIntoView({ block: 'nearest' });
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        window.location.href = items[Math.max(current, 0)].getAttribute('href');
+      }
+    });
+
+    dialog.addEventListener('click', function (e) {
+      if (e.target === dialog) dialog.close();
+    });
+
+    document.addEventListener('keydown', function (e) {
+      var isTyping = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+      if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !isTyping)) {
+        e.preventDefault();
+        open();
+      }
+    });
+  })();
+</script> <a class="icon-btn" href="https://github.com/OhhSong" target="_blank" rel="noopener noreferrer" aria-label="GitHub"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">    <path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.9a3.4 3.4 0 0 0-.9-2.6c3-.3 6.2-1.5 6.2-6.7A5.2 5.2 0 0 0 18.9 3 4.9 4.9 0 0 0 18.8 0S17.6-.4 15 1.3a13.4 13.4 0 0 0-6 0C6.4-.4 5.2 0 5.2 0a4.9 4.9 0 0 0-.1 3A5.2 5.2 0 0 0 3.7 6.8c0 5.2 3.2 6.4 6.2 6.7a3.4 3.4 0 0 0-.9 2.6V22"></path>    </svg> </a> <button class="icon-btn" type="button" data-theme-toggle aria-label="切换深色模式"> <span class="icon-sun"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">  <circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>      </svg></span> <span class="icon-moon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">   <path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.8 6.8 0 0 0 10.5 10.5Z"></path>     </svg></span> </button> </div> </div> </header> <main id="main">  <article> <header class="post-header"> <div class="container"> <nav class="breadcrumb" aria-label="面包屑">  <a href="/">首页</a> <span>/</span> <a href="/docs/">文档</a> <span>/</span> <a href="/docs/ai-compute/">AI 算力与 GPU</a>  </nav> <h1 class="post-title">NCCL 通信排障：NCCL_DEBUG=INFO 里能读出什么</h1> <p class="post-desc">多卡训练变慢或卡住时，第一件事不是重启。读一遍 NCCL 的拓扑日志，能定位到具体是哪个环节。</p> <div class="post-meta"> <time datetime="2026-12-15T02:40:00.000Z">2026年12月15日</time> <span class="dot" aria-hidden="true"></span> <span>3 分钟阅读</span>  <span class="dot" aria-hidden="true"></span> <a class="tag" href="/categories/%E8%BF%90%E7%BB%B4%E6%89%8B%E5%86%8C/">运维手册</a> <a class="tag" href="/tags/NCCL/">NCCL</a><a class="tag" href="/tags/GPU/">GPU</a><a class="tag" href="/tags/%E6%8E%92%E9%9A%9C/">排障</a><a class="tag" href="/tags/%E5%88%86%E5%B8%83%E5%BC%8F%E8%AE%AD%E7%BB%83/">分布式训练</a>  <span class="dot" aria-hidden="true"></span> <a class="tag" href="/docs/ai-compute/">AI 算力与 GPU</a>  </div> </div> </header> <div class="container">  <div class="post-layout"> <div class="prose"> <h2 id="一句话定位">一句话定位</h2>
+<p>NCCL 是 NVIDIA 的集合通信库，训练框架（PyTorch、TensorFlow）底下的 AllReduce、AllGather 这些操作最终都走它。多卡/多机训练时出现「变慢」「卡住」「报错」——<strong>八成问题在 NCCL 这一层，而它的日志里其实写着答案</strong>。这篇讲怎么看。</p>
+<h2 id="核心概念">核心概念</h2>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>名词</th><th>含义</th></tr></thead><tbody><tr><td>Ring AllReduce</td><td>最经典的集合通信算法：卡排成环，数据沿环传递，通信与计算重叠</td></tr><tr><td>NCCL_DEBUG=INFO</td><td>让 NCCL 打印它选路的全过程——这是排障最重要的一行环境变量</td></tr><tr><td>NET/IB vs NET/Socket</td><td>走 RDMA（InfiniBand/RoCE）还是退回普通 TCP——前者快一个量级</td></tr><tr><td>NCCL_IB_DISABLE</td><td>设为 1 会禁用 IB，强制走 Socket（<strong>排障时最常被误设</strong>）</td></tr><tr><td>NCCL_IB_HCA</td><td>指定哪个 IB 网卡设备被使用</td></tr><tr><td>NCCL_NET_GDR_LEVEL</td><td>控制 GPUDirect RDMA 的启用级别</td></tr></tbody></table>
+<h2 id="先开日志">先开日志</h2>
+<p>任何 NCCL 排障的第一步都是把日志打开：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#A0A0A0">export</span><span style="color:#FFF"> NCCL_DEBUG</span><span style="color:#A0A0A0">=</span><span style="color:#FFF">INFO</span></span>
+<span class="line"><span style="color:#A0A0A0">export</span><span style="color:#FFF"> NCCL_DEBUG_SUBSYS</span><span style="color:#A0A0A0">=</span><span style="color:#FFF">INIT,NET</span></span></code></pre>
+<p>然后跑你的训练命令。日志会很长，重点看这几类行：</p>
+<h3 id="1-看它选了哪个网络插件">1. 看它选了哪个网络插件</h3>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="text"><code><span class="line"><span>NCCL INFO NET/IB : Using [0]mlx5_0:1/IB [1]mlx5_1:1/IB ...</span></span></code></pre>
+<p>或</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="text"><code><span class="line"><span>NCCL INFO NET/Socket : Using [0]eth0:10.0.0.1&#x3C;0></span></span></code></pre>
+<p><strong>看到 <code>NET/Socket</code> 就是警报</strong>：说明 NCCL 没走 RDMA，退回普通以太网了，跨机训练带宽会差一个数量级。原因可能是没装 IB 驱动、容器没透传网卡、或者 <code>NCCL_IB_DISABLE</code> 被设成 1。</p>
+<h3 id="2-看它认出了几张卡">2. 看它认出了几张卡</h3>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="text"><code><span class="line"><span>NCCL INFO Using network IB</span></span>
+<span class="line"><span>NCCL INFO nvidia-smi topo -m found 8 GPUs</span></span>
+<span class="line"><span>NCCL INFO GPU 0 -> GPU 1 via NVLink</span></span></code></pre>
+<p>如果 GPU 数和预期对不上，先查 <code>CUDA_VISIBLE_DEVICES</code>。</p>
+<h3 id="3-看拓扑与通道">3. 看拓扑与通道</h3>
+<p>NCCL 会打印它构建的通道（channel）与每条通道用的连接类型。<strong>如果本应是 NVLink 的卡间连接显示成了 PCIe/SHM/Socket，就是异常。</strong></p>
+<h3 id="4-看错误">4. 看错误</h3>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="text"><code><span class="line"><span>NCCL WARN Call to ibv_create_qp failed ...</span></span>
+<span class="line"><span>NCCL WARN connect returned ...</span></span></code></pre>
+<p>这类报错通常要和 <code>ibstat</code> 的链路检查对照着看。</p>
+<h2 id="常见症状与排查顺序">常见症状与排查顺序</h2>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>症状</th><th>可能原因</th><th>怎么查</th></tr></thead><tbody><tr><td>单机能跑、多机慢</td><td>走了 TCP 而非 RDMA</td><td><code>NCCL_DEBUG=INFO</code> 看 <code>NET/Socket</code></td></tr><tr><td>卡住不动（hang）</td><td>某台机器某张卡没起来 / 网络断</td><td>对比各 rank 的最后一行日志</td></tr><tr><td>突然变慢</td><td>某条链路降级 / 某台机器出错</td><td><code>ibstat</code>、<code>perfquery</code></td></tr><tr><td>报 <code>unhandled system error</code></td><td>显存/驱动问题</td><td>查 <code>nvidia-smi</code>、dmesg</td></tr><tr><td>日志里 <code>NET/IB</code> 但慢</td><td>GPUDirect 没开</td><td>看 <code>NCCL_NET_GDR_LEVEL</code> 与驱动</td></tr></tbody></table>
+<h2 id="几个实用的设置">几个实用的设置</h2>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#8B8B8B94"># 强制走 IB，指定网卡（多网卡时用）</span></span>
+<span class="line"><span style="color:#A0A0A0">export</span><span style="color:#FFF"> NCCL_IB_HCA</span><span style="color:#A0A0A0">=</span><span style="color:#FFF">mlx5_0,mlx5_1</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#8B8B8B94"># 打开 GPUDirect RDMA（默认就会尝试）</span></span>
+<span class="line"><span style="color:#A0A0A0">export</span><span style="color:#FFF"> NCCL_NET_GDR_LEVEL</span><span style="color:#A0A0A0">=</span><span style="color:#FFC799">2</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#8B8B8B94"># 只在排障时打开详细日志，正常跑训练时关掉，否则日志太大</span></span>
+<span class="line"><span style="color:#FFC799">unset</span><span style="color:#99FFE4"> NCCL_DEBUG</span></span></code></pre>
+<p><strong>注意：<code>NCCL_IB_DISABLE=1</code> 是排障时用来「绕过 IB 看是不是网络问题」的开关</strong>，不是长期设置。我曾经见过生产环境被设了这个变量，结果跨机训练一直跑在 TCP 上没人发现。</p>
+<h2 id="怎么判断训练是多机瓶颈还是-gpu-瓶颈">怎么判断训练是多机瓶颈还是 GPU 瓶颈</h2>
+<p>一个粗略的判断办法：</p>
+<ol>
+<li>单机单卡 → 单机多卡：看加速比。如果多卡没快多少，先看机内拓扑（<code>nvidia-smi topo -m</code>）。</li>
+<li>单机多卡 → 多机多卡：如果多机快不了，看 NCCL 是不是走 IB。</li>
+<li>同时看 GPU 利用率：<strong>GPU 利用率长期很低、但训练在跑，多半是等通信。</strong></li>
+</ol>
+<h2 id="我了解到什么程度">我了解到什么程度</h2>
+<p>说清楚边界：我本机只有一张卡，没在真实的多机 NCCL 集群上跑过训练。这篇是基于我在单机上对 <code>nvidia-smi topo</code>、<code>nvlink -s</code> 的实测（见前文），加上研读 NCCL 的官方文档整理出来的。NCCL 的真实行为会随版本变化，具体以 <code>NCCL_DEBUG=INFO</code> 的输出为准。</p>
+<h2 id="总结">总结</h2>
+<p>NCCL 排障三步：<strong>开日志（NCCL_DEBUG=INFO）→ 看它选了哪条路（NET/IB 还是 NET/Socket）→ 对照拓扑与链路查</strong>。记住 <code>NET/Socket</code> 是异常信号，<code>NCCL_IB_DISABLE=1</code> 是排障开关不是长期配置。</p>
+<p>下一篇：<strong>训练时 GPU 到底在干什么——从显存到 Tensor Core 的利用率读数。</strong></p> <nav class="post-nav" aria-label="上下篇"> <a href="/2026/12/15/运维手册/infiniband-rdma巡检/"> <span class="label">← 上一篇</span> <span class="title">InfiniBand 与 RDMA：跨机训练的通信底座怎么巡检</span> </a> <a class="next" href="/2026/12/15/运维手册/训练任务可观测/"> <span class="label">下一篇 →</span> <span class="title">训练任务黑盒可观测：GPU 利用率、显存、checkpoint 怎么看</span> </a> </nav> <nav class="doc-related" aria-label="同分类文档"> <p class="doc-related-title">「AI 算力与 GPU」其他文档</p> <ul> <li><a href="/2026/12/15/运维手册/gpu服务器交付验收/">GPU 服务器交付验收清单：从 nvidia-smi 到一次压测</a></li><li><a href="/2026/12/15/运维手册/dcgm-gpu监控接入/">用 DCGM 把 GPU 指标接进 Zabbix 与 Prometheus</a></li><li><a href="/2026/12/15/运维手册/nvlink入门/">NVLink 入门：它和 PCIe、InfiniBand 到底什么关系</a></li><li><a href="/2026/12/15/运维手册/infiniband-rdma巡检/">InfiniBand 与 RDMA：跨机训练的通信底座怎么巡检</a></li><li><a href="/2026/12/15/运维手册/训练任务可观测/">训练任务黑盒可观测：GPU 利用率、显存、checkpoint 怎么看</a></li><li><a href="/2026/12/15/运维手册/pytorch常见报错/">PyTorch 训练报错速查：CUDA OOM、NCCL 超时与驱动不匹配</a></li> </ul> </nav> <section class="comments" id="comments"> <h2 class="comments-title">评论</h2> <div class="giscus" data-giscus data-repo="OhhSong/OhhSong.github.io" data-repo-id="R_kgDOLEEmVg" data-category="Announcements" data-category-id="DIC_kwDOLEEmVs4DJLgE" data-mapping="pathname" data-reactions-enabled="1" data-input-position="top" data-lang="zh-CN" data-loading="lazy"> <p style="color: var(--muted); font-size: .9rem">正在加载评论…</p> </div> </section> <script>
+  (function () {
+    var host = document.querySelector('[data-giscus]');
+    if (!host) return;
+
+    function currentTheme() {
+      return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    }
+
+    function mount() {
+      if (host.dataset.mounted) return;
+      host.dataset.mounted = '1';
+      host.innerHTML = '';
+      var s = document.createElement('script');
+      s.src = 'https://giscus.app/client.js';
+      s.async = true;
+      s.crossOrigin = 'anonymous';
+      s.setAttribute('data-repo', host.dataset.repo);
+      s.setAttribute('data-repo-id', host.dataset.repoId);
+      s.setAttribute('data-category', host.dataset.category);
+      s.setAttribute('data-category-id', host.dataset.categoryId);
+      s.setAttribute('data-mapping', host.dataset.mapping);
+      s.setAttribute('data-reactions-enabled', host.dataset.reactionsEnabled);
+      s.setAttribute('data-input-position', host.dataset.inputPosition);
+      s.setAttribute('data-lang', host.dataset.lang);
+      s.setAttribute('data-theme', currentTheme());
+      s.setAttribute('data-loading', 'lazy');
+      host.appendChild(s);
+    }
+
+    if ('IntersectionObserver' in window) {
+      var io = new IntersectionObserver(
+        function (entries) {
+          if (entries.some(function (e) { return e.isIntersecting; })) {
+            io.disconnect();
+            mount();
+          }
+        },
+        { rootMargin: '400px 0px' }
+      );
+      io.observe(host);
+    } else {
+      mount();
+    }
+
+    window.addEventListener('themechange', function (e) {
+      var frame = document.querySelector('iframe.giscus-frame');
+      if (!frame) return;
+      frame.contentWindow.postMessage(
+        { giscus: { setConfig: { theme: e.detail === 'dark' ? 'dark' : 'light' } } },
+        'https://giscus.app'
+      );
+    });
+  })();
+</script> </div> <nav class="toc" aria-label="目录" data-toc><p class="toc-title">目录</p><ol><li class="depth-2"><a href="#一句话定位">一句话定位</a></li><li class="depth-2"><a href="#核心概念">核心概念</a></li><li class="depth-2"><a href="#先开日志">先开日志</a></li><li class="depth-3"><a href="#1-看它选了哪个网络插件">1. 看它选了哪个网络插件</a></li><li class="depth-3"><a href="#2-看它认出了几张卡">2. 看它认出了几张卡</a></li><li class="depth-3"><a href="#3-看拓扑与通道">3. 看拓扑与通道</a></li><li class="depth-3"><a href="#4-看错误">4. 看错误</a></li><li class="depth-2"><a href="#常见症状与排查顺序">常见症状与排查顺序</a></li><li class="depth-2"><a href="#几个实用的设置">几个实用的设置</a></li><li class="depth-2"><a href="#怎么判断训练是多机瓶颈还是-gpu-瓶颈">怎么判断训练是多机瓶颈还是 GPU 瓶颈</a></li><li class="depth-2"><a href="#我了解到什么程度">我了解到什么程度</a></li><li class="depth-2"><a href="#总结">总结</a></li></ol></nav><script>
+  (function () {
+    var nav = document.querySelector('[data-toc]');
+    if (!nav) return;
+    var links = Array.from(nav.querySelectorAll('a'));
+    var targets = links
+      .map(function (a) {
+        var id = decodeURIComponent(a.getAttribute('href').slice(1));
+        return document.getElementById(id);
+      })
+      .filter(Boolean);
+    if (!targets.length) return;
+
+    var observer = new IntersectionObserver(
+      function (entries) {
+        entries.forEach(function (entry) {
+          if (!entry.isIntersecting) return;
+          links.forEach(function (a) {
+            a.classList.toggle('active', a.getAttribute('href') === '#' + entry.target.id);
+          });
+        });
+      },
+      { rootMargin: '-96px 0px -70% 0px', threshold: 0 }
+    );
+    targets.forEach(function (t) { observer.observe(t); });
+  })();
+</script> </div> </div> </article>  </main> <footer class="site-footer"> <div class="container"> <div class="footer-grid"> <div> <p class="footer-brand">ImsayingOhh</p> <p class="footer-note">2022 年开始写，前两年是学生时期的笔记，之后多是工作里遇到的运维问题。副题「椿萱并茂，棠棣同馨」出自《诗经》，说的是家人安好。🍊</p> </div> <div> <p class="footer-title">浏览</p> <div class="footer-links"> <a href="/">首页</a> <a href="/archives/">归档</a> <a href="/tags/">标签</a> <a href="/about/">关于</a> </div> </div> <div> <p class="footer-title">联系</p> <div class="footer-links"> <a href="https://github.com/OhhSong" target="_blank" rel="noopener noreferrer"> GitHub </a><a href="mailto:2727125213@qq.com" rel="noopener noreferrer"> 邮箱 </a><a href="/rss.xml" rel="noopener noreferrer"> RSS </a> </div> </div> </div> <div class="footer-bottom"> <span>© 2024–2026 Ohh</span> <span>Astro 5 静态生成 · 无广告 · 源码在 <a href="https://github.com/OhhSong" target="_blank" rel="noopener noreferrer">GitHub</a></span> </div> </div> </footer> <script>
+      (function () {
+        var btn = document.querySelector('[data-theme-toggle]');
+        if (!btn) return;
+        btn.addEventListener('click', function () {
+          var root = document.documentElement;
+          var next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+          root.dataset.theme = next;
+          try { localStorage.setItem('theme', next); } catch (e) {}
+          window.dispatchEvent(new CustomEvent('themechange', { detail: next }));
+        });
+      })();
+    </script> <!-- 2D 阅读进度：文章页顶部，滚动时推进；reduced-motion 下不显示 --> <script>
+      (function () {
+        var bar = document.querySelector('[data-progress-bar]');
+        var wrap = document.querySelector('[data-progress]');
+        if (!bar || !wrap) return;
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        var article = document.querySelector('article .prose');
+        if (!article) return;   // 非文章页不显示
+        wrap.style.display = 'block';
+        var raf = 0;
+        function update() {
+          raf = 0;
+          var r = article.getBoundingClientRect();
+          var total = r.height - window.innerHeight;
+          var p = total > 0 ? (-r.top) / total : 0;
+          p = Math.max(0, Math.min(1, p));
+          bar.style.transform = 'scaleX(' + p.toFixed(4) + ')';
+        }
+        function onScroll() { if (!raf) raf = requestAnimationFrame(update); }
+        window.addEventListener('scroll', onScroll, { passive: true });
+        window.addEventListener('resize', onScroll, { passive: true });
+        update();
+      })();
+    </script> <!-- 指针柔光 + 3D 视差：reduced-motion / 触摸设备早退，离开后停 rAF --> <script>
+      (function () {
+        var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        var fine = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+        if (reduced || !fine) return;
+
+        // 背景柔光：位置带阻尼，速度驱动缩放（上限 1.48）
+        var layer = document.querySelector('[data-ambient]');
+        var dot = document.querySelector('[data-ambient-dot]');
+        if (layer && dot) {
+          layer.classList.add('is-on');
+          var tx = window.innerWidth / 2, ty = window.innerHeight * 0.35;
+          var cx = tx, cy = ty, vx = 0, vy = 0, lastX = tx, lastY = ty, scale = 1, raf = 0;
+
+          function onMove(e) {
+            if (!layer.classList.contains('is-live')) {
+              cx = tx = e.clientX; cy = ty = e.clientY;
+              layer.classList.add('is-live');
+            }
+            vx = vx * 0.82 + (e.clientX - lastX) * 0.18;
+            vy = vy * 0.82 + (e.clientY - lastY) * 0.18;
+            lastX = e.clientX; lastY = e.clientY;
+            tx = e.clientX; ty = e.clientY;
+            if (!raf) raf = requestAnimationFrame(tick);
+          }
+
+          function tick() {
+            raf = 0;
+            cx += (tx - cx) * 0.14;
+            cy += (ty - cy) * 0.14;
+            var speed = Math.min(Math.hypot(vx, vy), 40);
+            var target = 1 + speed * 0.012;
+            scale += (target - scale) * 0.1;
+            dot.style.transform = 'translate3d(' + cx.toFixed(1) + 'px,' + cy.toFixed(1) + 'px,0) scale(' + scale.toFixed(3) + ')';
+            var settled = Math.abs(tx - cx) < 0.4 && Math.abs(ty - cy) < 0.4 && Math.abs(target - scale) < 0.004;
+            if (settled) {
+              scale = 1;
+              dot.style.transform = 'translate3d(' + cx.toFixed(1) + 'px,' + cy.toFixed(1) + 'px,0) scale(1)';
+              vx = 0; vy = 0;
+              return;
+            }
+            raf = requestAnimationFrame(tick);
+          }
+
+          window.addEventListener('pointermove', onMove, { passive: true });
+          window.addEventListener('pointerdown', onMove, { passive: true });
+        }
+
+        // 首屏活页叠册：指针视差
+        var stage = document.querySelector('.stack-stage');
+        var stack = document.querySelector('[data-stack]');
+        if (stage && stack) {
+          var sRaf = 0, sx = 0, sy = 0;
+          function sApply() { sRaf = 0; stack.style.setProperty('--rx', sx.toFixed(2) + 'deg'); stack.style.setProperty('--ry', sy.toFixed(2) + 'deg'); }
+          stage.addEventListener('pointermove', function (e) {
+            var r = stage.getBoundingClientRect();
+            sx = ((e.clientX - r.left) / r.width - 0.5) * 14;
+            sy = -((e.clientY - r.top) / r.height - 0.5) * 10;
+            if (!sRaf) sRaf = requestAnimationFrame(sApply);
+          });
+          stage.addEventListener('pointerleave', function () { sx = 0; sy = 0; if (!sRaf) sRaf = requestAnimationFrame(sApply); });
+        }
+
+        // 图版浮起卡：指针经过时轻微转向
+        Array.prototype.forEach.call(document.querySelectorAll('.cover-3d'), function (wrap) {
+          var card = wrap.querySelector('.featured-media') || wrap.querySelector('.cover');
+          if (!card) return;
+          var cRaf = 0, cx2 = 0, cy2 = 0;
+          function cApply() { cRaf = 0; card.style.setProperty('--cx', cx2.toFixed(2) + 'deg'); card.style.setProperty('--cy', cy2.toFixed(2) + 'deg'); }
+          wrap.addEventListener('pointermove', function (e) {
+            var r = wrap.getBoundingClientRect();
+            cx2 = ((e.clientX - r.left) / r.width - 0.5) * 11;
+            cy2 = -((e.clientY - r.top) / r.height - 0.5) * 8;
+            if (!cRaf) cRaf = requestAnimationFrame(cApply);
+          });
+          wrap.addEventListener('pointerleave', function () { cx2 = 0; cy2 = 0; if (!cRaf) cRaf = requestAnimationFrame(cApply); });
+        });
+      })();
+    </script> </body> </html>

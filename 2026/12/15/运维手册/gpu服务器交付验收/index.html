@@ -1,0 +1,462 @@
+<!DOCTYPE html><html lang="zh-CN"> <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GPU 服务器交付验收清单：从 nvidia-smi 到一次压测 · ImsayingOhh</title><meta name="description" content="一台 GPU 服务器到货或扩容时，按「驱动—显存—链路—压测」四段验收，附本机实测输出。"><link rel="canonical" href="https://ohhsong.github.io/2026/12/15/%E8%BF%90%E7%BB%B4%E6%89%8B%E5%86%8C/gpu%E6%9C%8D%E5%8A%A1%E5%99%A8%E4%BA%A4%E4%BB%98%E9%AA%8C%E6%94%B6/"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="alternate" type="application/rss+xml" title="ImsayingOhh" href="/rss.xml"><meta name="author" content="Ohh"><meta name="theme-color" content="#F7F4ED"><meta property="og:type" content="article"><meta property="og:title" content="GPU 服务器交付验收清单：从 nvidia-smi 到一次压测 · ImsayingOhh"><meta property="og:description" content="一台 GPU 服务器到货或扩容时，按「驱动—显存—链路—压测」四段验收，附本机实测输出。"><meta property="og:url" content="https://ohhsong.github.io/2026/12/15/%E8%BF%90%E7%BB%B4%E6%89%8B%E5%86%8C/gpu%E6%9C%8D%E5%8A%A1%E5%99%A8%E4%BA%A4%E4%BB%98%E9%AA%8C%E6%94%B6/"><meta property="og:image" content="https://ohhsong.github.io/img/TX.webp"><meta property="og:site_name" content="ImsayingOhh"><meta property="og:locale" content="zh_CN"><meta name="twitter:card" content="summary_large_image"><script>
+      (function () {
+        try {
+          var forced = new URLSearchParams(location.search).get('theme');
+          var stored = localStorage.getItem('theme');
+          var theme = forced || stored || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+          if (forced === 'dark' || forced === 'light') localStorage.setItem('theme', forced);
+          document.documentElement.dataset.theme = theme;
+        } catch (e) {
+          document.documentElement.dataset.theme = 'light';
+        }
+      })();
+    </script><link rel="stylesheet" href="/_astro/_path_.1maM2Vih.css"></head> <body> <a class="skip-link" href="#main">跳到正文</a> <!-- 指针柔光层：纯装饰，跟随鼠标；触摸/减少动效时不渲染 --> <div class="ambient" data-ambient aria-hidden="true"><i data-ambient-dot></i></div> <!-- 2D 阅读进度带：文章页顶部，滚动时推进；纯装饰 --> <div class="progress-track" data-progress aria-hidden="true"><i data-progress-bar></i></div> <header class="site-header"> <div class="container header-inner"> <a class="brand" href="/"> <span class="brand-mark" aria-hidden="true"><i>O</i><i>O</i></span> <span>ImsayingOhh</span> </a> <nav class="nav" aria-label="主导航"> <a class="nav-link" href="/archives/"> 文章 </a><a class="nav-link" href="/docs/"> 文档 </a><a class="nav-link" href="/tags/"> 标签 </a><a class="nav-link" href="/about/"> 关于 </a><a class="nav-link" href="/link/"> 友链 </a> </nav> <div class="header-actions"> <button class="icon-btn search-btn" type="button" data-search-open aria-label="搜索文章"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"> <circle cx="11" cy="11" r="7"></circle> <path d="m20 20-3.5-3.5"></path> </svg> </button> <dialog class="search-dialog" data-search-dialog aria-label="站内搜索"> <div class="search-panel"> <div class="search-field"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"> <circle cx="11" cy="11" r="7"></circle> <path d="m20 20-3.5-3.5"></path> </svg> <input type="search" class="search-input" placeholder="搜索标题、摘要或标签…" autocomplete="off" spellcheck="false" data-search-input> <kbd class="search-kbd">Esc</kbd> </div> <div class="search-results" data-search-results> <p class="search-hint">输入关键词开始搜索</p> </div> </div> </dialog>  <script>
+  (function () {
+    var dialog = document.querySelector('[data-search-dialog]');
+    var opener = document.querySelector('[data-search-open]');
+    var input = document.querySelector('[data-search-input]');
+    var results = document.querySelector('[data-search-results]');
+    if (!dialog || !opener || !input || !results) return;
+
+    var index = null;
+    var loading = null;
+
+    function load() {
+      if (index) return Promise.resolve(index);
+      if (loading) return loading;
+      loading = fetch('/search.json')
+        .then(function (r) { return r.json(); })
+        .then(function (data) { index = data; return data; })
+        .catch(function () { index = []; return index; });
+      return loading;
+    }
+
+    function score(item, terms) {
+      var haystack = [item.title, item.description, item.tags.join(' '), item.categories.join(' ')]
+        .join(' ')
+        .toLowerCase();
+      var ok = terms.every(function (t) { return haystack.indexOf(t) >= 0; });
+      if (!ok) return -1;
+      var s = 0;
+      terms.forEach(function (t) {
+        if (item.title.toLowerCase().indexOf(t) >= 0) s += 3;
+        if (item.description.toLowerCase().indexOf(t) >= 0) s += 1;
+      });
+      return s;
+    }
+
+    function render(query) {
+      var q = query.trim().toLowerCase();
+      if (!q) {
+        results.innerHTML = '<p class="search-hint">输入关键词开始搜索</p>';
+        return;
+      }
+      var terms = q.split(/\s+/).filter(Boolean);
+      var hits = (index || [])
+        .map(function (item) { return { item: item, s: score(item, terms) }; })
+        .filter(function (x) { return x.s >= 0; })
+        .sort(function (a, b) { return b.s - a.s; })
+        .slice(0, 8);
+
+      if (!hits.length) {
+        results.innerHTML = '<p class="search-empty">没有找到匹配的文章</p>';
+        return;
+      }
+
+      results.innerHTML = hits
+        .map(function (x, i) {
+          var item = x.item;
+          return (
+            '<a class="search-item' + (i === 0 ? ' active' : '') + '" href="' + item.url + '">' +
+            '<span class="search-item-title">' + escapeHtml(item.title) + '</span>' +
+            (item.description ? '<span class="search-item-desc">' + escapeHtml(item.description) + '</span>' : '') +
+            '<span class="search-item-meta">' + item.date + ' · ' + escapeHtml(item.categories.join(' / ') || '未分类') + '</span>' +
+            '</a>'
+          );
+        })
+        .join('');
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+
+    function open() {
+      dialog.showModal();
+      load().then(function () { render(input.value); });
+      setTimeout(function () { input.focus(); }, 30);
+    }
+
+    opener.addEventListener('click', open);
+
+    input.addEventListener('input', function () { render(input.value); });
+
+    input.addEventListener('keydown', function (e) {
+      var items = Array.prototype.slice.call(results.querySelectorAll('.search-item'));
+      if (!items.length) return;
+      var current = items.findIndex(function (el) { return el.classList.contains('active'); });
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        var next = e.key === 'ArrowDown' ? (current + 1) % items.length : (current - 1 + items.length) % items.length;
+        items.forEach(function (el) { el.classList.remove('active'); });
+        items[next].classList.add('active');
+        items[next].scrollIntoView({ block: 'nearest' });
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        window.location.href = items[Math.max(current, 0)].getAttribute('href');
+      }
+    });
+
+    dialog.addEventListener('click', function (e) {
+      if (e.target === dialog) dialog.close();
+    });
+
+    document.addEventListener('keydown', function (e) {
+      var isTyping = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+      if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !isTyping)) {
+        e.preventDefault();
+        open();
+      }
+    });
+  })();
+</script> <a class="icon-btn" href="https://github.com/OhhSong" target="_blank" rel="noopener noreferrer" aria-label="GitHub"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">    <path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.9a3.4 3.4 0 0 0-.9-2.6c3-.3 6.2-1.5 6.2-6.7A5.2 5.2 0 0 0 18.9 3 4.9 4.9 0 0 0 18.8 0S17.6-.4 15 1.3a13.4 13.4 0 0 0-6 0C6.4-.4 5.2 0 5.2 0a4.9 4.9 0 0 0-.1 3A5.2 5.2 0 0 0 3.7 6.8c0 5.2 3.2 6.4 6.2 6.7a3.4 3.4 0 0 0-.9 2.6V22"></path>    </svg> </a> <button class="icon-btn" type="button" data-theme-toggle aria-label="切换深色模式"> <span class="icon-sun"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">  <circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>      </svg></span> <span class="icon-moon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">   <path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.8 6.8 0 0 0 10.5 10.5Z"></path>     </svg></span> </button> </div> </div> </header> <main id="main">  <article> <header class="post-header"> <div class="container"> <nav class="breadcrumb" aria-label="面包屑">  <a href="/">首页</a> <span>/</span> <a href="/docs/">文档</a> <span>/</span> <a href="/docs/ai-compute/">AI 算力与 GPU</a>  </nav> <h1 class="post-title">GPU 服务器交付验收清单：从 nvidia-smi 到一次压测</h1> <p class="post-desc">一台 GPU 服务器到货或扩容时，按「驱动—显存—链路—压测」四段验收，附本机实测输出。</p> <div class="post-meta"> <time datetime="2026-12-15T01:10:00.000Z">2026年12月15日</time> <span class="dot" aria-hidden="true"></span> <span>6 分钟阅读</span>  <span class="dot" aria-hidden="true"></span> <a class="tag" href="/categories/%E8%BF%90%E7%BB%B4%E6%89%8B%E5%86%8C/">运维手册</a> <a class="tag" href="/tags/GPU/">GPU</a><a class="tag" href="/tags/NVIDIA/">NVIDIA</a><a class="tag" href="/tags/%E9%AA%8C%E6%94%B6/">验收</a><a class="tag" href="/tags/%E7%AE%97%E5%8A%9B/">算力</a>  <span class="dot" aria-hidden="true"></span> <a class="tag" href="/docs/ai-compute/">AI 算力与 GPU</a>  </div> </div> </header> <div class="container">  <div class="post-layout"> <div class="prose"> <h2 id="一句话定位">一句话定位</h2>
+<p>GPU 服务器验收和普通物理机验收最大的区别是：<strong>装完系统、看到 <code>nvidia-smi</code> 能出表，只完成了前三分之一</strong>。后面的显存、卡间互联（PCIe 或 NVLink）、持续负载下的温度与降频，每一项都可能让卡「看起来正常、跑起来不对」。这份清单把四段验收固化成可执行的顺序，最后一段压测要能让故障在验收报告里出现，而不是在训练夜里出现。</p>
+<h2 id="适合谁看">适合谁看</h2>
+<ul>
+<li>第一次接手 GPU 服务器交付，不知道除了 <code>nvidia-smi</code> 还该验什么。</li>
+<li>验收过但被「训练一小时开始慢」坑过，想把验收做扎实。</li>
+<li>要把验收结果写成给采购/项目组的报告。</li>
+</ul>
+<h2 id="核心概念">核心概念</h2>
+<p>验收四段，顺序不能乱：<strong>驱动 → 显存 → 链路 → 压测</strong>。前一段不通过，后一段的结果没有意义——驱动没装对，显存读数不可信；显存被别的进程占着，压测的利用率读数也不可信。</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>段</th><th>要回答的问题</th><th>主要命令</th></tr></thead><tbody><tr><td>驱动</td><td>驱动版本、CUDA 上限、卡型号是否与采购单一致</td><td><code>nvidia-smi</code>、<code>nvidia-smi -q</code></td></tr><tr><td>显存</td><td>总显存、已用、空闲、是否有残留进程</td><td><code>nvidia-smi --query-gpu=memory.*</code>、<code>--query-compute-apps</code></td></tr><tr><td>链路</td><td>PCIe 代数/宽度是否降级；NVLink 有没有、通不通</td><td><code>nvidia-smi topo -m</code>、<code>nvidia-smi nvlink -s</code></td></tr><tr><td>压测</td><td>持续负载下温度、功耗、是否降频、有无 XID 报错</td><td>见后文</td></tr></tbody></table>
+<h2 id="前置条件">前置条件</h2>
+<ul>
+<li>已能 SSH 或远程桌面登录到目标机器，有管理员权限。</li>
+<li>已装好厂商驱动，或者允许你在验收窗口内安装。</li>
+<li>手上有采购单/到货单，确认 GPU 型号、数量、单卡显存三件事。</li>
+<li>有一块空闲的时间窗口：轻量检查 5 分钟，压测至少 15 分钟且期间不要有人在卡上跑业务。</li>
+</ul>
+<h2 id="第一步驱动与卡信息">第一步：驱动与卡信息</h2>
+<p>先拿到三样东西：驱动版本、GPU 型号、单卡显存。</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#FFC799">nvidia-smi</span></span>
+<span class="line"><span style="color:#FFC799">nvidia-smi</span><span style="color:#99FFE4"> --query-gpu=name,driver_version,memory.total</span><span style="color:#99FFE4"> --format=csv,noheader</span></span></code></pre>
+<p>以我本机一块 RTX 5080 的实测输出为例：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="text"><code><span class="line"><span>name, driver_version, memory.total [MiB]</span></span>
+<span class="line"><span>NVIDIA GeForce RTX 5080, 621.12, 16303 MiB</span></span></code></pre>
+<p>注意这里的 <code>16303 MiB</code> 不是整 16 GB。驱动会预留一小部分（<code>nvidia-smi -q</code> 里能看到 <code>Reserved: 326 MiB</code>），所以<strong>验收报告里写显存要写实际可用值，不要直接按型号标称的 16 GB 写</strong>，否则后面按标称值做调度会超卖。</p>
+<p>同时确认架构与计算能力：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#FFC799">nvidia-smi</span><span style="color:#99FFE4"> --query-gpu=compute_cap</span><span style="color:#99FFE4"> --format=csv,noheader</span></span></code></pre>
+<p>RTX 5080 返回 <code>12.0</code>（Blackwell）。这个值和框架的 CUDA 编译目标要对得上：如果训练镜像里的 PyTorch 是按 sm_80 编译的，新卡可能跑不起来直接报 <code>no kernel image is available</code>。</p>
+<h2 id="第二步显存与进程">第二步：显存与进程</h2>
+<p>总显存清楚了，再看当前谁在用：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#FFC799">nvidia-smi</span><span style="color:#99FFE4"> --query-gpu=index,memory.used,memory.total,utilization.gpu,temperature.gpu</span><span style="color:#99FFE4"> --format=csv</span></span>
+<span class="line"><span style="color:#FFC799">nvidia-smi</span><span style="color:#99FFE4"> --query-compute-apps=pid,process_name,used_memory</span><span style="color:#99FFE4"> --format=csv</span></span></code></pre>
+<p>交付时如果机箱里还有 <code>explorer.exe</code>、浏览器、远程桌面之类的进程占着显存，别当成故障——那是桌面环境在用显卡。<strong>验收 GPU 服务器应尽量用无头模式，不要让桌面会话参与</strong>。如果看到 <code>python</code>、<code>jupyter</code> 这类可疑进程占着显存，先找到人确认再继续。</p>
+<blockquote>
+<p>判断口径：<code>memory.used</code> 里有 1~2 GB 是桌面/驱动基线占用属正常；超过 3 GB 且找不到对应进程，要当问题记下来。</p>
+</blockquote>
+<h2 id="第三步卡间链路pcie-与-nvlink">第三步：卡间链路——PCIe 与 NVLink</h2>
+<p>这是最容易被跳过的一段。<code>nvidia-smi</code> 的摘要表里<strong>看不到 PCIe 降级和 NVLink 状态</strong>，要单独查。</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#FFC799">nvidia-smi</span><span style="color:#99FFE4"> topo</span><span style="color:#99FFE4"> -m</span></span></code></pre>
+<p>本机单卡输出（节选）：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="text"><code><span class="line"><span>    GPU0    CPU Affinity    NUMA Affinity    GPU NUMA ID</span></span>
+<span class="line"><span>GPU0     X              N/A</span></span></code></pre>
+<p>这张表读法：对角线 <code>X</code> 表示自连；<code>GPU0 → GPU1</code> 之间会显示 <code>NV#</code>（经 # 条 NVLink 的绑定）、<code>PIX</code>、<code>PXB</code>、<code>PHB</code>、<code>SYS</code> 或 <code>NODE</code>。<strong><code>PIX</code>/<code>PXB</code> 是走 PCIe 桥的，带宽和延迟都与 <code>NV#</code> 差一个量级</strong>。多卡训练时如果拓扑里出现 <code>SYS</code>（跨 CPU 插槽），通信就会绕远，某些 AllReduce 性能问题根源就在这里。</p>
+<p>NVLink 要单独确认：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#FFC799">nvidia-smi</span><span style="color:#99FFE4"> nvlink</span><span style="color:#99FFE4"> -s</span></span></code></pre>
+<p>本机实测结果：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="text"><code><span class="line"><span>GPU 0: NVIDIA GeForce RTX 5080 (UUID: GPU-9ddce8d2-9c3c-6342-909e-d5b9066337fb)</span></span>
+<span class="line"><span>Device does not have or support Nvlink</span></span></code></pre>
+<p><strong>桌面级显卡本来就没有 NVLink，这不是故障</strong>，报告里如实写「不支持 NVLink，卡间通信走 PCIe Gen5 x16」即可。数据中心卡（如 A100/H100/H200）在同样命令下会列出每条 link 的速率与状态。别把两者的输出混为一谈——见过有人把 RTX 卡上这句 <code>does not support Nvlink</code> 当成驱动坏了去重装驱动。</p>
+<p>PCIe 降级单独查：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#FFC799">nvidia-smi</span><span style="color:#99FFE4"> --query-gpu=pcie.link.gen.max,pcie.link.gen.current,pcie.link.width.max,pcie.link.width.current</span><span style="color:#99FFE4"> --format=csv</span></span></code></pre>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="text"><code><span class="line"><span>pcie.link.gen.max [GEN], pcie.link.gen.current [GEN], pcie.link.width.max [x], pcie.link.width.current [x]</span></span>
+<span class="line"><span>5, 5, 16x, 16x</span></span></code></pre>
+<p><code>current</code> 低于 <code>max</code> 就是降级：常见原因是插到了 x8 槽、主板 bifurcation 没配对、或系统进了节能状态。<strong>降级是硬伤，要在验收单上写清楚。</strong></p>
+<h2 id="第四步持续压测">第四步：持续压测</h2>
+<p>短时间的 <code>nvidia-smi</code> 看不出问题，必须跑一段持续负载看它稳不稳。没有 CUDA 环境的话，最小代价的做法是持续采样并观察曲线：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#FFC799">nvidia-smi</span><span style="color:#99FFE4"> dmon</span><span style="color:#99FFE4"> -s</span><span style="color:#99FFE4"> pucvmet</span><span style="color:#99FFE4"> -d</span><span style="color:#FFC799"> 1</span><span style="color:#99FFE4"> -c</span><span style="color:#FFC799"> 20</span></span></code></pre>
+<p>实际跑出来的两行：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="text"><code><span class="line"><span># gpu    pwr  gtemp  mtemp     sm    mem    enc    dec    jpg    ofa   mclk   pclk  pviol  tviol     fb   bar1 ...</span></span>
+<span class="line"><span>    0     54     45      -      4      5      0      0      0      0   7001   1282      0      0   5357  16355 ...</span></span></code></pre>
+<p><code>dmon</code> 的字段含义：<code>pwr</code> 功耗 W、<code>gtemp</code> 温度 ℃、<code>sm</code> 计算利用率、<code>mem</code> 显存带宽利用率、<code>pviol</code>/<code>tviol</code> 是否因功耗/温度触发降频。<strong>空闲时 <code>sm</code> 只有个位数是正常的</strong>；有训练负载时 <code>sm</code> 应该长期 80% 以上，且 <code>pviol</code>/<code>tviol</code> 应保持 0。</p>
+<p>有训练框架的话，直接跑一段真实负载更可信。没有的话，至少要在验收时段内持续观察温度与功耗，确认不会在几分钟内冲到 <code>T.Limit</code> 温度。本机 <code>nvidia-smi -q</code> 里能看到 <code>GPU Current T.Limit Temp: 43 C</code> 这类热限值字段，不同卡制冷方式不同，以输出为准。</p>
+<h2 id="验收报告要写什么">验收报告要写什么</h2>
+<p>一张表，四个结论，都是「实测值」而不是「符合要求」：</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>检查项</th><th>实测值</th><th>结论</th></tr></thead><tbody><tr><td>型号 / 数量</td><td>NVIDIA GeForce RTX 5080 × 1</td><td>与采购单一致</td></tr><tr><td>驱动 / CUDA 上限</td><td>621.12 / 13.5</td><td>—</td></tr><tr><td>单卡可用显存</td><td>16303 MiB</td><td>—</td></tr><tr><td>PCIe 链路</td><td>Gen5 x16（= 最大值，无降级）</td><td>通过</td></tr><tr><td>NVLink</td><td>不支持（桌面卡）</td><td>不适用</td></tr><tr><td>压测 15 分钟</td><td>最高 45 ℃ / 峰值功耗 63 W / 无降频</td><td>通过</td></tr></tbody></table>
+<h2 id="常见问题">常见问题</h2>
+<p><strong><code>nvidia-smi</code> 报 <code>No devices were found</code>。</strong> 先确认卡是否被系统识别：<code>lspci | grep -i nvidia</code>。有设备但没驱动，就是驱动没装或没加载；<code>lsmod | grep nvidia</code> 可看模块状态。</p>
+<p><strong><code>nvidia-smi</code> 显示的显存比标称少。</strong> 驱动会预留一小部分（本机预留 326 MiB），属正常。按实测值做记录。</p>
+<p><strong><code>pcie.link.gen.current</code> 显示的是 <code>N/A</code> 或比 <code>max</code> 低。</strong> 先确认卡插在了哪条槽上；服务器上有些槽位是 x8 的，也可能是 BIOS 里 Gen 被设成了 Auto 而主板协商失败。</p>
+<p><strong>NVLink 查不到。</strong> 先确认卡本身是否支持（桌面卡不支持），再看是不是驱动/固件版本问题。<code>nvidia-smi nvlink -s</code> 在支持的卡上会列出每条 link 的速率。</p>
+<p><strong>压测时温度冲高。</strong> 先看机箱风道和风扇策略，再看是否有其他进程在同期占用显卡。数据中心的卡通常有更严格的功耗上限，需要按 <code>nvidia-smi -q</code> 中的 <code>Max Power Limit</code> 设置。</p>
+<h2 id="总结">总结</h2>
+<p>验收 GPU 服务器的四个动作：<strong>看驱动（版本与架构）、看显存（可用值与占用进程）、看链路（PCIe 是否降级、有没有 NVLink）、看压测（温度、功耗、降不降频）</strong>。前三个用 <code>nvidia-smi</code> 的几条命令就能搞定，第四个需要一段真实负载。</p>
+<p>这一篇偏「交付时刻」，下一篇进入日常：<strong>GPU 节点怎么接入现有监控</strong>。验收时用 <code>nvidia-smi</code> 手敲的命令，日常需要采集进时序库，那就轮到 DCGM 和 exporter 了。</p> <nav class="post-nav" aria-label="上下篇"> <a href="/2026/10/19/运维手册/vmware证书轮换/"> <span class="label">← 上一篇</span> <span class="title">vSphere 平台证书轮换与备份存储清理</span> </a> <a class="next" href="/2026/12/15/运维手册/dcgm-gpu监控接入/"> <span class="label">下一篇 →</span> <span class="title">用 DCGM 把 GPU 指标接进 Zabbix 与 Prometheus</span> </a> </nav> <nav class="doc-related" aria-label="同分类文档"> <p class="doc-related-title">「AI 算力与 GPU」其他文档</p> <ul> <li><a href="/2026/12/15/运维手册/dcgm-gpu监控接入/">用 DCGM 把 GPU 指标接进 Zabbix 与 Prometheus</a></li><li><a href="/2026/12/15/运维手册/nvlink入门/">NVLink 入门：它和 PCIe、InfiniBand 到底什么关系</a></li><li><a href="/2026/12/15/运维手册/infiniband-rdma巡检/">InfiniBand 与 RDMA：跨机训练的通信底座怎么巡检</a></li><li><a href="/2026/12/15/运维手册/nccl通信排障/">NCCL 通信排障：NCCL_DEBUG=INFO 里能读出什么</a></li><li><a href="/2026/12/15/运维手册/训练任务可观测/">训练任务黑盒可观测：GPU 利用率、显存、checkpoint 怎么看</a></li><li><a href="/2026/12/15/运维手册/pytorch常见报错/">PyTorch 训练报错速查：CUDA OOM、NCCL 超时与驱动不匹配</a></li> </ul> </nav> <section class="comments" id="comments"> <h2 class="comments-title">评论</h2> <div class="giscus" data-giscus data-repo="OhhSong/OhhSong.github.io" data-repo-id="R_kgDOLEEmVg" data-category="Announcements" data-category-id="DIC_kwDOLEEmVs4DJLgE" data-mapping="pathname" data-reactions-enabled="1" data-input-position="top" data-lang="zh-CN" data-loading="lazy"> <p style="color: var(--muted); font-size: .9rem">正在加载评论…</p> </div> </section> <script>
+  (function () {
+    var host = document.querySelector('[data-giscus]');
+    if (!host) return;
+
+    function currentTheme() {
+      return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    }
+
+    function mount() {
+      if (host.dataset.mounted) return;
+      host.dataset.mounted = '1';
+      host.innerHTML = '';
+      var s = document.createElement('script');
+      s.src = 'https://giscus.app/client.js';
+      s.async = true;
+      s.crossOrigin = 'anonymous';
+      s.setAttribute('data-repo', host.dataset.repo);
+      s.setAttribute('data-repo-id', host.dataset.repoId);
+      s.setAttribute('data-category', host.dataset.category);
+      s.setAttribute('data-category-id', host.dataset.categoryId);
+      s.setAttribute('data-mapping', host.dataset.mapping);
+      s.setAttribute('data-reactions-enabled', host.dataset.reactionsEnabled);
+      s.setAttribute('data-input-position', host.dataset.inputPosition);
+      s.setAttribute('data-lang', host.dataset.lang);
+      s.setAttribute('data-theme', currentTheme());
+      s.setAttribute('data-loading', 'lazy');
+      host.appendChild(s);
+    }
+
+    if ('IntersectionObserver' in window) {
+      var io = new IntersectionObserver(
+        function (entries) {
+          if (entries.some(function (e) { return e.isIntersecting; })) {
+            io.disconnect();
+            mount();
+          }
+        },
+        { rootMargin: '400px 0px' }
+      );
+      io.observe(host);
+    } else {
+      mount();
+    }
+
+    window.addEventListener('themechange', function (e) {
+      var frame = document.querySelector('iframe.giscus-frame');
+      if (!frame) return;
+      frame.contentWindow.postMessage(
+        { giscus: { setConfig: { theme: e.detail === 'dark' ? 'dark' : 'light' } } },
+        'https://giscus.app'
+      );
+    });
+  })();
+</script> </div> <nav class="toc" aria-label="目录" data-toc><p class="toc-title">目录</p><ol><li class="depth-2"><a href="#一句话定位">一句话定位</a></li><li class="depth-2"><a href="#适合谁看">适合谁看</a></li><li class="depth-2"><a href="#核心概念">核心概念</a></li><li class="depth-2"><a href="#前置条件">前置条件</a></li><li class="depth-2"><a href="#第一步驱动与卡信息">第一步：驱动与卡信息</a></li><li class="depth-2"><a href="#第二步显存与进程">第二步：显存与进程</a></li><li class="depth-2"><a href="#第三步卡间链路pcie-与-nvlink">第三步：卡间链路——PCIe 与 NVLink</a></li><li class="depth-2"><a href="#第四步持续压测">第四步：持续压测</a></li><li class="depth-2"><a href="#验收报告要写什么">验收报告要写什么</a></li><li class="depth-2"><a href="#常见问题">常见问题</a></li><li class="depth-2"><a href="#总结">总结</a></li></ol></nav><script>
+  (function () {
+    var nav = document.querySelector('[data-toc]');
+    if (!nav) return;
+    var links = Array.from(nav.querySelectorAll('a'));
+    var targets = links
+      .map(function (a) {
+        var id = decodeURIComponent(a.getAttribute('href').slice(1));
+        return document.getElementById(id);
+      })
+      .filter(Boolean);
+    if (!targets.length) return;
+
+    var observer = new IntersectionObserver(
+      function (entries) {
+        entries.forEach(function (entry) {
+          if (!entry.isIntersecting) return;
+          links.forEach(function (a) {
+            a.classList.toggle('active', a.getAttribute('href') === '#' + entry.target.id);
+          });
+        });
+      },
+      { rootMargin: '-96px 0px -70% 0px', threshold: 0 }
+    );
+    targets.forEach(function (t) { observer.observe(t); });
+  })();
+</script> </div> </div> </article>  </main> <footer class="site-footer"> <div class="container"> <div class="footer-grid"> <div> <p class="footer-brand">ImsayingOhh</p> <p class="footer-note">2022 年开始写，前两年是学生时期的笔记，之后多是工作里遇到的运维问题。副题「椿萱并茂，棠棣同馨」出自《诗经》，说的是家人安好。🍊</p> </div> <div> <p class="footer-title">浏览</p> <div class="footer-links"> <a href="/">首页</a> <a href="/archives/">归档</a> <a href="/tags/">标签</a> <a href="/about/">关于</a> </div> </div> <div> <p class="footer-title">联系</p> <div class="footer-links"> <a href="https://github.com/OhhSong" target="_blank" rel="noopener noreferrer"> GitHub </a><a href="mailto:2727125213@qq.com" rel="noopener noreferrer"> 邮箱 </a><a href="/rss.xml" rel="noopener noreferrer"> RSS </a> </div> </div> </div> <div class="footer-bottom"> <span>© 2024–2026 Ohh</span> <span>Astro 5 静态生成 · 无广告 · 源码在 <a href="https://github.com/OhhSong" target="_blank" rel="noopener noreferrer">GitHub</a></span> </div> </div> </footer> <script>
+      (function () {
+        var btn = document.querySelector('[data-theme-toggle]');
+        if (!btn) return;
+        btn.addEventListener('click', function () {
+          var root = document.documentElement;
+          var next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+          root.dataset.theme = next;
+          try { localStorage.setItem('theme', next); } catch (e) {}
+          window.dispatchEvent(new CustomEvent('themechange', { detail: next }));
+        });
+      })();
+    </script> <!-- 2D 阅读进度：文章页顶部，滚动时推进；reduced-motion 下不显示 --> <script>
+      (function () {
+        var bar = document.querySelector('[data-progress-bar]');
+        var wrap = document.querySelector('[data-progress]');
+        if (!bar || !wrap) return;
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        var article = document.querySelector('article .prose');
+        if (!article) return;   // 非文章页不显示
+        wrap.style.display = 'block';
+        var raf = 0;
+        function update() {
+          raf = 0;
+          var r = article.getBoundingClientRect();
+          var total = r.height - window.innerHeight;
+          var p = total > 0 ? (-r.top) / total : 0;
+          p = Math.max(0, Math.min(1, p));
+          bar.style.transform = 'scaleX(' + p.toFixed(4) + ')';
+        }
+        function onScroll() { if (!raf) raf = requestAnimationFrame(update); }
+        window.addEventListener('scroll', onScroll, { passive: true });
+        window.addEventListener('resize', onScroll, { passive: true });
+        update();
+      })();
+    </script> <!-- 指针柔光 + 3D 视差：reduced-motion / 触摸设备早退，离开后停 rAF --> <script>
+      (function () {
+        var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        var fine = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+        if (reduced || !fine) return;
+
+        // 背景柔光：位置带阻尼，速度驱动缩放（上限 1.48）
+        var layer = document.querySelector('[data-ambient]');
+        var dot = document.querySelector('[data-ambient-dot]');
+        if (layer && dot) {
+          layer.classList.add('is-on');
+          var tx = window.innerWidth / 2, ty = window.innerHeight * 0.35;
+          var cx = tx, cy = ty, vx = 0, vy = 0, lastX = tx, lastY = ty, scale = 1, raf = 0;
+
+          function onMove(e) {
+            if (!layer.classList.contains('is-live')) {
+              cx = tx = e.clientX; cy = ty = e.clientY;
+              layer.classList.add('is-live');
+            }
+            vx = vx * 0.82 + (e.clientX - lastX) * 0.18;
+            vy = vy * 0.82 + (e.clientY - lastY) * 0.18;
+            lastX = e.clientX; lastY = e.clientY;
+            tx = e.clientX; ty = e.clientY;
+            if (!raf) raf = requestAnimationFrame(tick);
+          }
+
+          function tick() {
+            raf = 0;
+            cx += (tx - cx) * 0.14;
+            cy += (ty - cy) * 0.14;
+            var speed = Math.min(Math.hypot(vx, vy), 40);
+            var target = 1 + speed * 0.012;
+            scale += (target - scale) * 0.1;
+            dot.style.transform = 'translate3d(' + cx.toFixed(1) + 'px,' + cy.toFixed(1) + 'px,0) scale(' + scale.toFixed(3) + ')';
+            var settled = Math.abs(tx - cx) < 0.4 && Math.abs(ty - cy) < 0.4 && Math.abs(target - scale) < 0.004;
+            if (settled) {
+              scale = 1;
+              dot.style.transform = 'translate3d(' + cx.toFixed(1) + 'px,' + cy.toFixed(1) + 'px,0) scale(1)';
+              vx = 0; vy = 0;
+              return;
+            }
+            raf = requestAnimationFrame(tick);
+          }
+
+          window.addEventListener('pointermove', onMove, { passive: true });
+          window.addEventListener('pointerdown', onMove, { passive: true });
+        }
+
+        // 首屏活页叠册：指针视差
+        var stage = document.querySelector('.stack-stage');
+        var stack = document.querySelector('[data-stack]');
+        if (stage && stack) {
+          var sRaf = 0, sx = 0, sy = 0;
+          function sApply() { sRaf = 0; stack.style.setProperty('--rx', sx.toFixed(2) + 'deg'); stack.style.setProperty('--ry', sy.toFixed(2) + 'deg'); }
+          stage.addEventListener('pointermove', function (e) {
+            var r = stage.getBoundingClientRect();
+            sx = ((e.clientX - r.left) / r.width - 0.5) * 14;
+            sy = -((e.clientY - r.top) / r.height - 0.5) * 10;
+            if (!sRaf) sRaf = requestAnimationFrame(sApply);
+          });
+          stage.addEventListener('pointerleave', function () { sx = 0; sy = 0; if (!sRaf) sRaf = requestAnimationFrame(sApply); });
+        }
+
+        // 图版浮起卡：指针经过时轻微转向
+        Array.prototype.forEach.call(document.querySelectorAll('.cover-3d'), function (wrap) {
+          var card = wrap.querySelector('.featured-media') || wrap.querySelector('.cover');
+          if (!card) return;
+          var cRaf = 0, cx2 = 0, cy2 = 0;
+          function cApply() { cRaf = 0; card.style.setProperty('--cx', cx2.toFixed(2) + 'deg'); card.style.setProperty('--cy', cy2.toFixed(2) + 'deg'); }
+          wrap.addEventListener('pointermove', function (e) {
+            var r = wrap.getBoundingClientRect();
+            cx2 = ((e.clientX - r.left) / r.width - 0.5) * 11;
+            cy2 = -((e.clientY - r.top) / r.height - 0.5) * 8;
+            if (!cRaf) cRaf = requestAnimationFrame(cApply);
+          });
+          wrap.addEventListener('pointerleave', function () { cx2 = 0; cy2 = 0; if (!cRaf) cRaf = requestAnimationFrame(cApply); });
+        });
+      })();
+    </script> </body> </html>

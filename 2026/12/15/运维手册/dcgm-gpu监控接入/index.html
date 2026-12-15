@@ -1,0 +1,471 @@
+<!DOCTYPE html><html lang="zh-CN"> <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>用 DCGM 把 GPU 指标接进 Zabbix 与 Prometheus · ImsayingOhh</title><meta name="description" content="GPU 不能只看利用率。讲清 DCGM 采什么、怎么采、接进监控后哪些指标才真正有用。"><link rel="canonical" href="https://ohhsong.github.io/2026/12/15/%E8%BF%90%E7%BB%B4%E6%89%8B%E5%86%8C/dcgm-gpu%E7%9B%91%E6%8E%A7%E6%8E%A5%E5%85%A5/"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="alternate" type="application/rss+xml" title="ImsayingOhh" href="/rss.xml"><meta name="author" content="Ohh"><meta name="theme-color" content="#F7F4ED"><meta property="og:type" content="article"><meta property="og:title" content="用 DCGM 把 GPU 指标接进 Zabbix 与 Prometheus · ImsayingOhh"><meta property="og:description" content="GPU 不能只看利用率。讲清 DCGM 采什么、怎么采、接进监控后哪些指标才真正有用。"><meta property="og:url" content="https://ohhsong.github.io/2026/12/15/%E8%BF%90%E7%BB%B4%E6%89%8B%E5%86%8C/dcgm-gpu%E7%9B%91%E6%8E%A7%E6%8E%A5%E5%85%A5/"><meta property="og:image" content="https://ohhsong.github.io/img/TX.webp"><meta property="og:site_name" content="ImsayingOhh"><meta property="og:locale" content="zh_CN"><meta name="twitter:card" content="summary_large_image"><script>
+      (function () {
+        try {
+          var forced = new URLSearchParams(location.search).get('theme');
+          var stored = localStorage.getItem('theme');
+          var theme = forced || stored || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+          if (forced === 'dark' || forced === 'light') localStorage.setItem('theme', forced);
+          document.documentElement.dataset.theme = theme;
+        } catch (e) {
+          document.documentElement.dataset.theme = 'light';
+        }
+      })();
+    </script><link rel="stylesheet" href="/_astro/_path_.1maM2Vih.css"></head> <body> <a class="skip-link" href="#main">跳到正文</a> <!-- 指针柔光层：纯装饰，跟随鼠标；触摸/减少动效时不渲染 --> <div class="ambient" data-ambient aria-hidden="true"><i data-ambient-dot></i></div> <!-- 2D 阅读进度带：文章页顶部，滚动时推进；纯装饰 --> <div class="progress-track" data-progress aria-hidden="true"><i data-progress-bar></i></div> <header class="site-header"> <div class="container header-inner"> <a class="brand" href="/"> <span class="brand-mark" aria-hidden="true"><i>O</i><i>O</i></span> <span>ImsayingOhh</span> </a> <nav class="nav" aria-label="主导航"> <a class="nav-link" href="/archives/"> 文章 </a><a class="nav-link" href="/docs/"> 文档 </a><a class="nav-link" href="/tags/"> 标签 </a><a class="nav-link" href="/about/"> 关于 </a><a class="nav-link" href="/link/"> 友链 </a> </nav> <div class="header-actions"> <button class="icon-btn search-btn" type="button" data-search-open aria-label="搜索文章"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"> <circle cx="11" cy="11" r="7"></circle> <path d="m20 20-3.5-3.5"></path> </svg> </button> <dialog class="search-dialog" data-search-dialog aria-label="站内搜索"> <div class="search-panel"> <div class="search-field"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"> <circle cx="11" cy="11" r="7"></circle> <path d="m20 20-3.5-3.5"></path> </svg> <input type="search" class="search-input" placeholder="搜索标题、摘要或标签…" autocomplete="off" spellcheck="false" data-search-input> <kbd class="search-kbd">Esc</kbd> </div> <div class="search-results" data-search-results> <p class="search-hint">输入关键词开始搜索</p> </div> </div> </dialog>  <script>
+  (function () {
+    var dialog = document.querySelector('[data-search-dialog]');
+    var opener = document.querySelector('[data-search-open]');
+    var input = document.querySelector('[data-search-input]');
+    var results = document.querySelector('[data-search-results]');
+    if (!dialog || !opener || !input || !results) return;
+
+    var index = null;
+    var loading = null;
+
+    function load() {
+      if (index) return Promise.resolve(index);
+      if (loading) return loading;
+      loading = fetch('/search.json')
+        .then(function (r) { return r.json(); })
+        .then(function (data) { index = data; return data; })
+        .catch(function () { index = []; return index; });
+      return loading;
+    }
+
+    function score(item, terms) {
+      var haystack = [item.title, item.description, item.tags.join(' '), item.categories.join(' ')]
+        .join(' ')
+        .toLowerCase();
+      var ok = terms.every(function (t) { return haystack.indexOf(t) >= 0; });
+      if (!ok) return -1;
+      var s = 0;
+      terms.forEach(function (t) {
+        if (item.title.toLowerCase().indexOf(t) >= 0) s += 3;
+        if (item.description.toLowerCase().indexOf(t) >= 0) s += 1;
+      });
+      return s;
+    }
+
+    function render(query) {
+      var q = query.trim().toLowerCase();
+      if (!q) {
+        results.innerHTML = '<p class="search-hint">输入关键词开始搜索</p>';
+        return;
+      }
+      var terms = q.split(/\s+/).filter(Boolean);
+      var hits = (index || [])
+        .map(function (item) { return { item: item, s: score(item, terms) }; })
+        .filter(function (x) { return x.s >= 0; })
+        .sort(function (a, b) { return b.s - a.s; })
+        .slice(0, 8);
+
+      if (!hits.length) {
+        results.innerHTML = '<p class="search-empty">没有找到匹配的文章</p>';
+        return;
+      }
+
+      results.innerHTML = hits
+        .map(function (x, i) {
+          var item = x.item;
+          return (
+            '<a class="search-item' + (i === 0 ? ' active' : '') + '" href="' + item.url + '">' +
+            '<span class="search-item-title">' + escapeHtml(item.title) + '</span>' +
+            (item.description ? '<span class="search-item-desc">' + escapeHtml(item.description) + '</span>' : '') +
+            '<span class="search-item-meta">' + item.date + ' · ' + escapeHtml(item.categories.join(' / ') || '未分类') + '</span>' +
+            '</a>'
+          );
+        })
+        .join('');
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+
+    function open() {
+      dialog.showModal();
+      load().then(function () { render(input.value); });
+      setTimeout(function () { input.focus(); }, 30);
+    }
+
+    opener.addEventListener('click', open);
+
+    input.addEventListener('input', function () { render(input.value); });
+
+    input.addEventListener('keydown', function (e) {
+      var items = Array.prototype.slice.call(results.querySelectorAll('.search-item'));
+      if (!items.length) return;
+      var current = items.findIndex(function (el) { return el.classList.contains('active'); });
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        var next = e.key === 'ArrowDown' ? (current + 1) % items.length : (current - 1 + items.length) % items.length;
+        items.forEach(function (el) { el.classList.remove('active'); });
+        items[next].classList.add('active');
+        items[next].scrollIntoView({ block: 'nearest' });
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        window.location.href = items[Math.max(current, 0)].getAttribute('href');
+      }
+    });
+
+    dialog.addEventListener('click', function (e) {
+      if (e.target === dialog) dialog.close();
+    });
+
+    document.addEventListener('keydown', function (e) {
+      var isTyping = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+      if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !isTyping)) {
+        e.preventDefault();
+        open();
+      }
+    });
+  })();
+</script> <a class="icon-btn" href="https://github.com/OhhSong" target="_blank" rel="noopener noreferrer" aria-label="GitHub"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">    <path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.9a3.4 3.4 0 0 0-.9-2.6c3-.3 6.2-1.5 6.2-6.7A5.2 5.2 0 0 0 18.9 3 4.9 4.9 0 0 0 18.8 0S17.6-.4 15 1.3a13.4 13.4 0 0 0-6 0C6.4-.4 5.2 0 5.2 0a4.9 4.9 0 0 0-.1 3A5.2 5.2 0 0 0 3.7 6.8c0 5.2 3.2 6.4 6.2 6.7a3.4 3.4 0 0 0-.9 2.6V22"></path>    </svg> </a> <button class="icon-btn" type="button" data-theme-toggle aria-label="切换深色模式"> <span class="icon-sun"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">  <circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>      </svg></span> <span class="icon-moon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">   <path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.8 6.8 0 0 0 10.5 10.5Z"></path>     </svg></span> </button> </div> </div> </header> <main id="main">  <article> <header class="post-header"> <div class="container"> <nav class="breadcrumb" aria-label="面包屑">  <a href="/">首页</a> <span>/</span> <a href="/docs/">文档</a> <span>/</span> <a href="/docs/ai-compute/">AI 算力与 GPU</a>  </nav> <h1 class="post-title">用 DCGM 把 GPU 指标接进 Zabbix 与 Prometheus</h1> <p class="post-desc">GPU 不能只看利用率。讲清 DCGM 采什么、怎么采、接进监控后哪些指标才真正有用。</p> <div class="post-meta"> <time datetime="2026-12-15T01:30:00.000Z">2026年12月15日</time> <span class="dot" aria-hidden="true"></span> <span>6 分钟阅读</span>  <span class="dot" aria-hidden="true"></span> <a class="tag" href="/categories/%E8%BF%90%E7%BB%B4%E6%89%8B%E5%86%8C/">运维手册</a> <a class="tag" href="/tags/GPU/">GPU</a><a class="tag" href="/tags/DCGM/">DCGM</a><a class="tag" href="/tags/%E7%9B%91%E6%8E%A7/">监控</a><a class="tag" href="/tags/%E5%8F%AF%E8%A7%82%E6%B5%8B%E6%80%A7/">可观测性</a>  <span class="dot" aria-hidden="true"></span> <a class="tag" href="/docs/ai-compute/">AI 算力与 GPU</a>  </div> </div> </header> <div class="container">  <div class="post-layout"> <div class="prose"> <h2 id="一句话定位">一句话定位</h2>
+<p>传统主机监控看 CPU、内存、磁盘 IO，GPU 节点如果只把 <code>nvidia-smi</code> 的利用率接进去，等于只看了半个心跳。<strong>GPU 是可观测体系里一个新的、独立的采集域</strong>：显存、温度、功耗、降频原因、链路错误、ECC，每一项都有自己的指标名和采集方式。这篇讲 DCGM 这条路怎么走通。</p>
+<h2 id="为什么不用-nvidia-smi-定时采集">为什么不用 nvidia-smi 定时采集</h2>
+<p><code>nvidia-smi</code> 当然能定时采。我本机就写过一个用 <code>nvidia-smi</code> 输出转 JSON/Prometheus 的小工具（见文末「回到我自己的实践」）。但它有几个天花板：</p>
+<ol>
+<li><strong>拿不到细粒度指标</strong>。<code>nvidia-smi</code> 能给显存、温度、利用率，但拿不到 Tensor Core 活跃度、NVLink 流量、ECC 错误计数、XID 事件这些训练集群真正关心的东西。</li>
+<li><strong>开销不可控</strong>。每次调用都要起一个进程、初始化 NVML，高频采集（比如 1 秒一次）时进程开销比数据本身还大。</li>
+<li><strong>没有标准的指标命名</strong>。自己起的名字没法直接套社区现成的 Grafana 面板与告警规则。</li>
+</ol>
+<p>DCGM（Data Center GPU Manager）就是 NVIDIA 为这件事做的官方工具链：常驻 daemon + 标准化的指标模型 + Prometheus exporter。</p>
+<h2 id="核心概念">核心概念</h2>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>名词</th><th>是什么</th><th>为什么运维要关心</th></tr></thead><tbody><tr><td>NVML</td><td>NVIDIA 管理库，<code>nvidia-smi</code> 底层就是它</td><td>所有 GPU 指标的最底层来源</td></tr><tr><td>DCGM</td><td>基于 NVML 的常驻管理服务</td><td>提供字段级指标、健康检查、诊断</td></tr><tr><td>dcgm-exporter</td><td>DCGM 的 Prometheus 适配器</td><td>把指标暴露成 <code>DCGM_FI_*</code> 标准名</td></tr><tr><td>DCGM_FI_*</td><td>指标命名前缀</td><td>如 <code>DCGM_FI_DEV_GPU_UTIL</code>、<code>DCGM_FI_DEV_FB_USED</code></td></tr></tbody></table>
+<h2 id="步骤一确认能看到卡">步骤一：确认能看到卡</h2>
+<p>不管走哪条路，先确认能拿到 GPU。最简单的是 NCML 那一层：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#FFC799">nvidia-smi</span><span style="color:#99FFE4"> --query-gpu=index,name,memory.used,memory.total</span><span style="color:#99FFE4"> --format=csv</span></span></code></pre>
+<p>本机（RTX 5080）返回：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="text"><code><span class="line"><span>index, name, memory.used [MiB], memory.total [MiB]</span></span>
+<span class="line"><span>0, NVIDIA GeForce RTX 5080, 5654, 16303</span></span></code></pre>
+<p>如果这里都不通，DCGM 也不会通。</p>
+<h2 id="步骤二选择采集路径">步骤二：选择采集路径</h2>
+<p>两条路，按你的监控栈选：</p>
+<h3 id="路径-a已有-zabbix-体系">路径 A：已有 Zabbix 体系</h3>
+<p>这是我自己最熟的路（现有的 Zabbix 5.4→7.0 升级、10 万项分流都是这条线上的事）。做法是在每台 GPU 节点上放一个<strong>轻量采集脚本</strong>，用 Zabbix 的 <code>UserParameter</code> 或 <code>External check</code> 取数。</p>
+<p>一个最小的采法（把 <code>nvidia-smi</code> 输出转成 Zabbix 要的键值）：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#8B8B8B94">#!/usr/bin/env bash</span></span>
+<span class="line"><span style="color:#8B8B8B94"># /etc/zabbix/scripts/gpu_metrics.sh</span></span>
+<span class="line"><span style="color:#8B8B8B94"># 输出 key:value，供 Zabbix UserParameter 消费</span></span>
+<span class="line"><span style="color:#FFC799">nvidia-smi</span><span style="color:#99FFE4"> --query-gpu=index,temperature.gpu,power.draw,memory.used,memory.total,utilization.gpu</span><span style="color:#A0A0A0"> \</span></span>
+<span class="line"><span style="color:#99FFE4">  --format=csv,noheader,nounits</span><span style="color:#A0A0A0"> |</span><span style="color:#A0A0A0"> while</span><span style="color:#FFF"> IFS</span><span style="color:#A0A0A0">=</span><span style="color:#99FFE4">','</span><span style="color:#FFC799"> read</span><span style="color:#99FFE4"> -r</span><span style="color:#99FFE4"> idx</span><span style="color:#99FFE4"> temp</span><span style="color:#99FFE4"> power</span><span style="color:#99FFE4"> used</span><span style="color:#99FFE4"> total</span><span style="color:#99FFE4"> util</span><span style="color:#FFF">; </span><span style="color:#A0A0A0">do</span></span>
+<span class="line"><span style="color:#FFC799">  echo</span><span style="color:#99FFE4"> "gpu[</span><span style="color:#FFF">$idx</span><span style="color:#99FFE4">,temp]:$(</span><span style="color:#FFC799">echo</span><span style="color:#FFF"> $temp</span><span style="color:#A0A0A0"> |</span><span style="color:#FFC799"> tr</span><span style="color:#99FFE4"> -d ' ')"</span></span>
+<span class="line"><span style="color:#FFC799">  echo</span><span style="color:#99FFE4"> "gpu[</span><span style="color:#FFF">$idx</span><span style="color:#99FFE4">,power]:$(</span><span style="color:#FFC799">echo</span><span style="color:#FFF"> $power</span><span style="color:#A0A0A0"> |</span><span style="color:#FFC799"> tr</span><span style="color:#99FFE4"> -d ' ')"</span></span>
+<span class="line"><span style="color:#FFC799">  echo</span><span style="color:#99FFE4"> "gpu[</span><span style="color:#FFF">$idx</span><span style="color:#99FFE4">,mem_used]:$(</span><span style="color:#FFC799">echo</span><span style="color:#FFF"> $used</span><span style="color:#A0A0A0"> |</span><span style="color:#FFC799"> tr</span><span style="color:#99FFE4"> -d ' ')"</span></span>
+<span class="line"><span style="color:#FFC799">  echo</span><span style="color:#99FFE4"> "gpu[</span><span style="color:#FFF">$idx</span><span style="color:#99FFE4">,mem_total]:$(</span><span style="color:#FFC799">echo</span><span style="color:#FFF"> $total</span><span style="color:#A0A0A0"> |</span><span style="color:#FFC799"> tr</span><span style="color:#99FFE4"> -d ' ')"</span></span>
+<span class="line"><span style="color:#FFC799">  echo</span><span style="color:#99FFE4"> "gpu[</span><span style="color:#FFF">$idx</span><span style="color:#99FFE4">,util]:$(</span><span style="color:#FFC799">echo</span><span style="color:#FFF"> $util</span><span style="color:#A0A0A0"> |</span><span style="color:#FFC799"> tr</span><span style="color:#99FFE4"> -d ' ')"</span></span>
+<span class="line"><span style="color:#A0A0A0">done</span></span></code></pre>
+<p>在 Zabbix Agent 配置里加：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="ini"><code><span class="line"><span style="color:#FFC799">UserParameter</span><span style="color:#FFF">=gpu.discovery[*],/etc/zabbix/scripts/gpu_discovery.sh $1</span></span>
+<span class="line"><span style="color:#FFC799">UserParameter</span><span style="color:#FFF">=gpu.metrics[*],/etc/zabbix/scripts/gpu_metrics.sh $1</span></span></code></pre>
+<p><strong>这条路能拿到温度、功耗、显存、利用率</strong>，足够做「这台卡还在不在、热不热」的告警。拿不到 XID、ECC、Tensor Core，但对中小规模集群够用。</p>
+<h3 id="路径-b有-prometheus-体系">路径 B：有 Prometheus 体系</h3>
+<p>用 <code>dcgm-exporter</code>，它是 DCGM 的 Prometheus 出口：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#8B8B8B94"># 容器方式（推荐，不污染宿主机环境）</span></span>
+<span class="line"><span style="color:#FFC799">docker</span><span style="color:#99FFE4"> run</span><span style="color:#99FFE4"> --rm</span><span style="color:#99FFE4"> --gpus</span><span style="color:#99FFE4"> all</span><span style="color:#99FFE4"> -p</span><span style="color:#99FFE4"> 9400:9400</span><span style="color:#99FFE4"> nvcr.io/nvidia/k8s/dcgm-exporter:3.3.5-3.4.1-ubuntu22.04</span></span></code></pre>
+<p>或者用 <code>nvidia-gpu-operator</code> 在 Kubernetes 里托管。暴露出来的指标长这样：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="text"><code><span class="line"><span>DCGM_FI_DEV_GPU_UTIL{gpu="0",UUID="GPU-9ddce8d2-..."} 6</span></span>
+<span class="line"><span>DCGM_FI_DEV_FB_USED{gpu="0",UUID="GPU-9ddce8d2-..."} 5654</span></span>
+<span class="line"><span>DCGM_FI_DEV_GPU_TEMP{gpu="0",UUID="GPU-9ddce8d2-..."} 44</span></span>
+<span class="line"><span>DCGM_FI_DEV_POWER_USAGE{gpu="0",UUID="GPU-9ddce8d2-..."} 56.9</span></span>
+<span class="line"><span>DCGM_FI_DEV_XID_ERRORS{gpu="0",UUID="GPU-9ddce8d2-..."} 0</span></span></code></pre>
+<p>常用的几个字段（以官方 dcgm-exporter 文档为准）：</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>指标</th><th>含义</th></tr></thead><tbody><tr><td><code>DCGM_FI_DEV_GPU_UTIL</code></td><td>GPU 计算利用率 %</td></tr><tr><td><code>DCGM_FI_DEV_FB_USED</code> / <code>FB_FREE</code></td><td>显存已用/空闲 MiB</td></tr><tr><td><code>DCGM_FI_DEV_GPU_TEMP</code></td><td>温度 ℃</td></tr><tr><td><code>DCGM_FI_DEV_POWER_USAGE</code></td><td>功率 W</td></tr><tr><td><code>DCGM_FI_DEV_XID_ERRORS</code></td><td>XID 错误码（0 为正常）</td></tr><tr><td><code>DCGM_FI_DEV_ECC_*</code></td><td>ECC 错误计数（数据中心卡才有）</td></tr><tr><td><code>DCGM_FI_PROF_PIPE_TENSOR_ACTIVE</code></td><td>Tensor Core 活跃度</td></tr></tbody></table>
+<blockquote>
+<p>指标名前缀与字段名会随 DCGM 版本变化，上线前以 <code>curl localhost:9400/metrics | grep DCGM_FI</code> 的实际输出为准。</p>
+</blockquote>
+<h2 id="步骤三哪些指标值得告警">步骤三：哪些指标值得告警</h2>
+<p>「利用率低」不是告警——空闲是正常的。真正该告警的是：</p>
+<ol>
+<li><strong>显存持续逼近上限</strong>：<code>mem_used / mem_total > 95%</code> 持续 5 分钟。</li>
+<li><strong>温度超阈值</strong>：超过厂商给的 T.Limit 或持续 85℃ 以上。</li>
+<li><strong>XID 错误</strong>：<code>DCGM_FI_DEV_XID_ERRORS > 0</code>，任何非 0 都值得看一眼。</li>
+<li><strong>ECC 错误增长</strong>：uncorrected ECC 增长说明卡开始出问题。</li>
+<li><strong>卡掉线</strong>：<code>DCGM_FI_DEV_GPU_UTIL</code> 指标消失，但节点心跳正常 → 卡掉了。</li>
+</ol>
+<h2 id="步骤四接线到既有监控">步骤四：接线到既有监控</h2>
+<p>如果节点已经在 Zabbix 里有主机记录，最省事的做法不是换监控系统，而是<strong>把 GPU 指标作为新条目挂到同一个主机上</strong>：</p>
+<ul>
+<li>发现规则用 Zabbix LLD（Low-Level Discovery），自动发现节点上的 GPU 数量；</li>
+<li>每个 GPU 生成一组 item：温度、功耗、显存、利用率；</li>
+<li>告警在原有触发器体系里按「GPU 温度 / 显存 / XID」各建一条，走既有分级路由。</li>
+</ul>
+<p>这样 GPU 节点和普通服务器在同一张图上，值班的人不需要再学一套系统。</p>
+<h2 id="常见问题">常见问题</h2>
+<p><strong><code>nvidia-smi</code> 能出数，但 dcgm-exporter 起不来。</strong> 检查容器是否加了 <code>--gpus all</code>（需要 nvidia-container-toolkit），以及宿主机驱动版本是否满足 DCGM 的最低要求。</p>
+<p><strong>指标全是 0 或缺字段。</strong> 先 <code>curl localhost:9400/metrics | grep DCGM_FI</code> 看实际输出；桌面卡（GeForce）没有 ECC、MIG、NVLink 这些字段，不是故障，是硬件不支持。</p>
+<p><strong>想知道是哪张卡在跑任务。</strong> DCGM 的 <code>DCGM_FI_DEV_FB_USED</code> 是按 GPU 维度的，进程维度要靠 <code>nvidia-smi --query-compute-apps</code> 或 <code>pmon</code>。两者要配合看：先定位 GPU 号，再查到 PID。</p>
+<p><strong>采集频率设多少。</strong> 温度、利用率 15~60 秒一次足够；显存突增问题想抓得更细，可以单独给显存那条设 5 秒。不要所有指标都 1 秒，监控本身也是负载。</p>
+<h2 id="回到我自己的实践">回到我自己的实践</h2>
+<p>我没有在万卡集群上跑过 DCGM，这一点必须说清楚。我做过的是另一条线：<strong>用自己的 Go 小工具，把 <code>nvidia-smi</code> 的 CSV 输出转成 JSON 行和 Prometheus 文本</strong>，在本机 RTX 5080 上实测通过：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="text"><code><span class="line"><span>{"index":0,"name":"NVIDIA GeForce RTX 5080","temp_c":44.14,"power_w":57.29,"mem_used_mib":5338,"mem_total_mib":16303,"util_gpu_pct":6,"clock_sm_mhz":1402,"pcie_gen":5,"pcie_width":16,"ts":"..."}</span></span></code></pre>
+<p>以及 Prometheus 格式：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="text"><code><span class="line"><span>gpu_temperature_celsius{gpu="0",model="NVIDIA GeForce RTX 5080"} 44</span></span>
+<span class="line"><span>gpu_power_watts{gpu="0",model="NVIDIA GeForce RTX 5080"} 57.29</span></span>
+<span class="line"><span>gpu_memory_used_mib{gpu="0",model="NVIDIA GeForce RTX 5080"} 5339</span></span></code></pre>
+<p>这个小工具的意义不在代码量，而在两件事：一是<strong>验证了采集链路</strong>——<code>nvidia-smi</code> 的 CSV 字段顺序、哪些字段在消费卡上是 <code>[N/A]</code>、怎么把缺失值处理成「不输出」而不是「填 0」；二是<strong>让我熟悉了 Go 这个语言</strong>（JD 运维开发方向要求 Python/Golang，我原来只有 Python）。工具源码和构建过程记在<a href="/2026/12/15/%E8%BF%90%E7%BB%B4%E6%89%8B%E5%86%8C/go-gpu%E9%87%87%E9%9B%86/">用 Go 写一个 GPU 采集小工具</a>。想了解更细的采集细节看那篇。</p>
+<h2 id="总结">总结</h2>
+<p>GPU 监控不是「把利用率接进 Zabbix」就完了。分三层看：<strong>底层用 NVML/DCGM 拿到指标，中间用 Zabbix UserParameter 或 dcgm-exporter 出口，上层在告警规则里只关心显存、温度、XID、掉线四件事</strong>。我走通的是 Zabbix 那条线加一个 Go 采集器，Prometheus + DCGM 那条线是学习与对照。</p>
+<p>下一篇往上一层：<strong>GPU 节点怎么交给 Kubernetes 调度</strong>——从 device-plugin 到时间片共享。</p> <nav class="post-nav" aria-label="上下篇"> <a href="/2026/12/15/运维手册/gpu服务器交付验收/"> <span class="label">← 上一篇</span> <span class="title">GPU 服务器交付验收清单：从 nvidia-smi 到一次压测</span> </a> <a class="next" href="/2026/12/15/运维手册/nvlink入门/"> <span class="label">下一篇 →</span> <span class="title">NVLink 入门：它和 PCIe、InfiniBand 到底什么关系</span> </a> </nav> <nav class="doc-related" aria-label="同分类文档"> <p class="doc-related-title">「AI 算力与 GPU」其他文档</p> <ul> <li><a href="/2026/12/15/运维手册/gpu服务器交付验收/">GPU 服务器交付验收清单：从 nvidia-smi 到一次压测</a></li><li><a href="/2026/12/15/运维手册/nvlink入门/">NVLink 入门：它和 PCIe、InfiniBand 到底什么关系</a></li><li><a href="/2026/12/15/运维手册/infiniband-rdma巡检/">InfiniBand 与 RDMA：跨机训练的通信底座怎么巡检</a></li><li><a href="/2026/12/15/运维手册/nccl通信排障/">NCCL 通信排障：NCCL_DEBUG=INFO 里能读出什么</a></li><li><a href="/2026/12/15/运维手册/训练任务可观测/">训练任务黑盒可观测：GPU 利用率、显存、checkpoint 怎么看</a></li><li><a href="/2026/12/15/运维手册/pytorch常见报错/">PyTorch 训练报错速查：CUDA OOM、NCCL 超时与驱动不匹配</a></li> </ul> </nav> <section class="comments" id="comments"> <h2 class="comments-title">评论</h2> <div class="giscus" data-giscus data-repo="OhhSong/OhhSong.github.io" data-repo-id="R_kgDOLEEmVg" data-category="Announcements" data-category-id="DIC_kwDOLEEmVs4DJLgE" data-mapping="pathname" data-reactions-enabled="1" data-input-position="top" data-lang="zh-CN" data-loading="lazy"> <p style="color: var(--muted); font-size: .9rem">正在加载评论…</p> </div> </section> <script>
+  (function () {
+    var host = document.querySelector('[data-giscus]');
+    if (!host) return;
+
+    function currentTheme() {
+      return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    }
+
+    function mount() {
+      if (host.dataset.mounted) return;
+      host.dataset.mounted = '1';
+      host.innerHTML = '';
+      var s = document.createElement('script');
+      s.src = 'https://giscus.app/client.js';
+      s.async = true;
+      s.crossOrigin = 'anonymous';
+      s.setAttribute('data-repo', host.dataset.repo);
+      s.setAttribute('data-repo-id', host.dataset.repoId);
+      s.setAttribute('data-category', host.dataset.category);
+      s.setAttribute('data-category-id', host.dataset.categoryId);
+      s.setAttribute('data-mapping', host.dataset.mapping);
+      s.setAttribute('data-reactions-enabled', host.dataset.reactionsEnabled);
+      s.setAttribute('data-input-position', host.dataset.inputPosition);
+      s.setAttribute('data-lang', host.dataset.lang);
+      s.setAttribute('data-theme', currentTheme());
+      s.setAttribute('data-loading', 'lazy');
+      host.appendChild(s);
+    }
+
+    if ('IntersectionObserver' in window) {
+      var io = new IntersectionObserver(
+        function (entries) {
+          if (entries.some(function (e) { return e.isIntersecting; })) {
+            io.disconnect();
+            mount();
+          }
+        },
+        { rootMargin: '400px 0px' }
+      );
+      io.observe(host);
+    } else {
+      mount();
+    }
+
+    window.addEventListener('themechange', function (e) {
+      var frame = document.querySelector('iframe.giscus-frame');
+      if (!frame) return;
+      frame.contentWindow.postMessage(
+        { giscus: { setConfig: { theme: e.detail === 'dark' ? 'dark' : 'light' } } },
+        'https://giscus.app'
+      );
+    });
+  })();
+</script> </div> <nav class="toc" aria-label="目录" data-toc><p class="toc-title">目录</p><ol><li class="depth-2"><a href="#一句话定位">一句话定位</a></li><li class="depth-2"><a href="#为什么不用-nvidia-smi-定时采集">为什么不用 nvidia-smi 定时采集</a></li><li class="depth-2"><a href="#核心概念">核心概念</a></li><li class="depth-2"><a href="#步骤一确认能看到卡">步骤一：确认能看到卡</a></li><li class="depth-2"><a href="#步骤二选择采集路径">步骤二：选择采集路径</a></li><li class="depth-3"><a href="#路径-a已有-zabbix-体系">路径 A：已有 Zabbix 体系</a></li><li class="depth-3"><a href="#路径-b有-prometheus-体系">路径 B：有 Prometheus 体系</a></li><li class="depth-2"><a href="#步骤三哪些指标值得告警">步骤三：哪些指标值得告警</a></li><li class="depth-2"><a href="#步骤四接线到既有监控">步骤四：接线到既有监控</a></li><li class="depth-2"><a href="#常见问题">常见问题</a></li><li class="depth-2"><a href="#回到我自己的实践">回到我自己的实践</a></li><li class="depth-2"><a href="#总结">总结</a></li></ol></nav><script>
+  (function () {
+    var nav = document.querySelector('[data-toc]');
+    if (!nav) return;
+    var links = Array.from(nav.querySelectorAll('a'));
+    var targets = links
+      .map(function (a) {
+        var id = decodeURIComponent(a.getAttribute('href').slice(1));
+        return document.getElementById(id);
+      })
+      .filter(Boolean);
+    if (!targets.length) return;
+
+    var observer = new IntersectionObserver(
+      function (entries) {
+        entries.forEach(function (entry) {
+          if (!entry.isIntersecting) return;
+          links.forEach(function (a) {
+            a.classList.toggle('active', a.getAttribute('href') === '#' + entry.target.id);
+          });
+        });
+      },
+      { rootMargin: '-96px 0px -70% 0px', threshold: 0 }
+    );
+    targets.forEach(function (t) { observer.observe(t); });
+  })();
+</script> </div> </div> </article>  </main> <footer class="site-footer"> <div class="container"> <div class="footer-grid"> <div> <p class="footer-brand">ImsayingOhh</p> <p class="footer-note">2022 年开始写，前两年是学生时期的笔记，之后多是工作里遇到的运维问题。副题「椿萱并茂，棠棣同馨」出自《诗经》，说的是家人安好。🍊</p> </div> <div> <p class="footer-title">浏览</p> <div class="footer-links"> <a href="/">首页</a> <a href="/archives/">归档</a> <a href="/tags/">标签</a> <a href="/about/">关于</a> </div> </div> <div> <p class="footer-title">联系</p> <div class="footer-links"> <a href="https://github.com/OhhSong" target="_blank" rel="noopener noreferrer"> GitHub </a><a href="mailto:2727125213@qq.com" rel="noopener noreferrer"> 邮箱 </a><a href="/rss.xml" rel="noopener noreferrer"> RSS </a> </div> </div> </div> <div class="footer-bottom"> <span>© 2024–2026 Ohh</span> <span>Astro 5 静态生成 · 无广告 · 源码在 <a href="https://github.com/OhhSong" target="_blank" rel="noopener noreferrer">GitHub</a></span> </div> </div> </footer> <script>
+      (function () {
+        var btn = document.querySelector('[data-theme-toggle]');
+        if (!btn) return;
+        btn.addEventListener('click', function () {
+          var root = document.documentElement;
+          var next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+          root.dataset.theme = next;
+          try { localStorage.setItem('theme', next); } catch (e) {}
+          window.dispatchEvent(new CustomEvent('themechange', { detail: next }));
+        });
+      })();
+    </script> <!-- 2D 阅读进度：文章页顶部，滚动时推进；reduced-motion 下不显示 --> <script>
+      (function () {
+        var bar = document.querySelector('[data-progress-bar]');
+        var wrap = document.querySelector('[data-progress]');
+        if (!bar || !wrap) return;
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        var article = document.querySelector('article .prose');
+        if (!article) return;   // 非文章页不显示
+        wrap.style.display = 'block';
+        var raf = 0;
+        function update() {
+          raf = 0;
+          var r = article.getBoundingClientRect();
+          var total = r.height - window.innerHeight;
+          var p = total > 0 ? (-r.top) / total : 0;
+          p = Math.max(0, Math.min(1, p));
+          bar.style.transform = 'scaleX(' + p.toFixed(4) + ')';
+        }
+        function onScroll() { if (!raf) raf = requestAnimationFrame(update); }
+        window.addEventListener('scroll', onScroll, { passive: true });
+        window.addEventListener('resize', onScroll, { passive: true });
+        update();
+      })();
+    </script> <!-- 指针柔光 + 3D 视差：reduced-motion / 触摸设备早退，离开后停 rAF --> <script>
+      (function () {
+        var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        var fine = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+        if (reduced || !fine) return;
+
+        // 背景柔光：位置带阻尼，速度驱动缩放（上限 1.48）
+        var layer = document.querySelector('[data-ambient]');
+        var dot = document.querySelector('[data-ambient-dot]');
+        if (layer && dot) {
+          layer.classList.add('is-on');
+          var tx = window.innerWidth / 2, ty = window.innerHeight * 0.35;
+          var cx = tx, cy = ty, vx = 0, vy = 0, lastX = tx, lastY = ty, scale = 1, raf = 0;
+
+          function onMove(e) {
+            if (!layer.classList.contains('is-live')) {
+              cx = tx = e.clientX; cy = ty = e.clientY;
+              layer.classList.add('is-live');
+            }
+            vx = vx * 0.82 + (e.clientX - lastX) * 0.18;
+            vy = vy * 0.82 + (e.clientY - lastY) * 0.18;
+            lastX = e.clientX; lastY = e.clientY;
+            tx = e.clientX; ty = e.clientY;
+            if (!raf) raf = requestAnimationFrame(tick);
+          }
+
+          function tick() {
+            raf = 0;
+            cx += (tx - cx) * 0.14;
+            cy += (ty - cy) * 0.14;
+            var speed = Math.min(Math.hypot(vx, vy), 40);
+            var target = 1 + speed * 0.012;
+            scale += (target - scale) * 0.1;
+            dot.style.transform = 'translate3d(' + cx.toFixed(1) + 'px,' + cy.toFixed(1) + 'px,0) scale(' + scale.toFixed(3) + ')';
+            var settled = Math.abs(tx - cx) < 0.4 && Math.abs(ty - cy) < 0.4 && Math.abs(target - scale) < 0.004;
+            if (settled) {
+              scale = 1;
+              dot.style.transform = 'translate3d(' + cx.toFixed(1) + 'px,' + cy.toFixed(1) + 'px,0) scale(1)';
+              vx = 0; vy = 0;
+              return;
+            }
+            raf = requestAnimationFrame(tick);
+          }
+
+          window.addEventListener('pointermove', onMove, { passive: true });
+          window.addEventListener('pointerdown', onMove, { passive: true });
+        }
+
+        // 首屏活页叠册：指针视差
+        var stage = document.querySelector('.stack-stage');
+        var stack = document.querySelector('[data-stack]');
+        if (stage && stack) {
+          var sRaf = 0, sx = 0, sy = 0;
+          function sApply() { sRaf = 0; stack.style.setProperty('--rx', sx.toFixed(2) + 'deg'); stack.style.setProperty('--ry', sy.toFixed(2) + 'deg'); }
+          stage.addEventListener('pointermove', function (e) {
+            var r = stage.getBoundingClientRect();
+            sx = ((e.clientX - r.left) / r.width - 0.5) * 14;
+            sy = -((e.clientY - r.top) / r.height - 0.5) * 10;
+            if (!sRaf) sRaf = requestAnimationFrame(sApply);
+          });
+          stage.addEventListener('pointerleave', function () { sx = 0; sy = 0; if (!sRaf) sRaf = requestAnimationFrame(sApply); });
+        }
+
+        // 图版浮起卡：指针经过时轻微转向
+        Array.prototype.forEach.call(document.querySelectorAll('.cover-3d'), function (wrap) {
+          var card = wrap.querySelector('.featured-media') || wrap.querySelector('.cover');
+          if (!card) return;
+          var cRaf = 0, cx2 = 0, cy2 = 0;
+          function cApply() { cRaf = 0; card.style.setProperty('--cx', cx2.toFixed(2) + 'deg'); card.style.setProperty('--cy', cy2.toFixed(2) + 'deg'); }
+          wrap.addEventListener('pointermove', function (e) {
+            var r = wrap.getBoundingClientRect();
+            cx2 = ((e.clientX - r.left) / r.width - 0.5) * 11;
+            cy2 = -((e.clientY - r.top) / r.height - 0.5) * 8;
+            if (!cRaf) cRaf = requestAnimationFrame(cApply);
+          });
+          wrap.addEventListener('pointerleave', function () { cx2 = 0; cy2 = 0; if (!cRaf) cRaf = requestAnimationFrame(cApply); });
+        });
+      })();
+    </script> </body> </html>
