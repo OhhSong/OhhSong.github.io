@@ -1,0 +1,47 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>我们之间 · 私人档案</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;color:#fff3ed;background:radial-gradient(ellipse at 50% 90%,#9e5267,transparent 66%),linear-gradient(#171328,#402847);font-family:"Microsoft YaHei",sans-serif;overflow:hidden}
+body:before{content:"";position:fixed;inset:0;background:radial-gradient(#fff9 .7px,transparent 1px) 0 0/87px 93px,radial-gradient(#ffcbbb77 .7px,transparent 1px) 25px 18px/61px 73px;opacity:.45}
+main{position:relative;text-align:center;width:min(90vw,400px);padding:34px 22px 16px;border-radius:36px;background:#fff1ec0d;border:1px solid #ffe7dd36;box-shadow:0 28px 86px #190b233a;backdrop-filter:blur(14px);transition:opacity .6s,transform .6s}
+i{display:block;width:92px;height:92px;border-radius:50%;margin:10px auto 32px;background:#211932;box-shadow:2px -2px 5px #fff0c3,5px -5px 30px #ff8a80,0 0 60px #ef759c;position:relative}
+i:after{content:"";position:absolute;inset:34px -35px;border:1px solid #ffdeb2bd;border-radius:100%;transform:rotate(-24deg)}
+h1{letter-spacing:.19em;font-size:29px;font-weight:500;margin:12px 0}small{letter-spacing:.36em;color:#ffd3c3;font-size:10px}
+input,button{display:block;margin:20px auto 0;border-radius:32px;width:90%;height:52px;text-align:center;color:inherit;font:inherit;border:1px solid #fff4;background:#21132b40}
+input{letter-spacing:.55em;padding-left:.55em;font-size:20px}input::placeholder{letter-spacing:.13em;font-size:14px;color:#edd4df}
+button{cursor:pointer;background:#ffd4cb;color:#633248;letter-spacing:.18em;transition:.4s}button:hover{transform:translateY(-2px)}p{font-size:13px;min-height:24px;color:#ffe0d6}
+
+label{display:flex;justify-content:center;gap:8px;font-size:13px;align-items:center;margin-top:16px}
+#remember{width:16px;height:16px;accent-color:#b1617a;margin:0;padding:0}
+#forget{font-size:13px;height:34px;width:auto;margin:8px auto;background:none;border:none;color:#ffd4cb;text-decoration:underline}
+[hidden]{display:none!important}
+</style><main><i></i><small>PRIVATE ARCHIVE</small><h1>我们之间</h1><form><input type="password" aria-label="六位密码" autocomplete="off" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="输入六位密码"><button>打开我们的故事</button><label><input id="remember" type="checkbox">在我的设备上记住专属链接</label></form><button hidden id="forget">忘记此设备</button><p role="status"></p></main>
+<script>
+(()=>{
+ const form=document.querySelector('form'),pin=form.querySelector('input'),btn=form.querySelector('button'),msg=document.querySelector('p');
+
+ const keyName='us.together.access.v1',remember=document.querySelector('#remember'),forget=document.querySelector('#forget');
+ let stored='',incoming=location.hash.slice(1);
+ try{stored=localStorage.getItem(keyName)||''}catch{remember.parentElement.hidden=true}
+ const valid=t=>/^[a-f0-9]{48}$/.test(t);
+ const token=valid(incoming)?incoming:stored;
+ if(valid(incoming))history.replaceState(null,'','/us/together/');
+ addEventListener('hashchange',()=>{if(valid(location.hash.slice(1)))location.reload()});
+ if(!valid(token)){form.hidden=true;msg.textContent='首次访问，请先打开完整的专属链接。';return}
+ remember.checked=stored===token;forget.hidden=!stored;
+ forget.onclick=()=>{localStorage.removeItem(keyName);location.replace('/us/together/')};
+ 
+ form.onsubmit=async e=>{
+  e.preventDefault();if(btn.disabled)return;btn.disabled=true;msg.textContent='正在打开…';
+  let html;
+  try{
+   const res=await fetch('/us/archive.bin',{cache:'no-store'});if(!res.ok)throw Error();
+   const bytes=new Uint8Array(await res.arrayBuffer()),key=await crypto.subtle.importKey('raw',new TextEncoder().encode(token+':'+pin.value),'PBKDF2',false,['deriveKey']);
+   const aes=await crypto.subtle.deriveKey({name:'PBKDF2',salt:bytes.slice(0,16),iterations:600000,hash:'SHA-256'},key,{name:'AES-GCM',length:256},false,['decrypt']);
+   html=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(16,28)},aes,bytes.slice(28)));
+  }catch(err){msg.textContent=err.name==='OperationError'?'密码或专属链接不正确':'加载失败，请检查网络后重试';pin.value='';pin.focus();btn.disabled=false;return}
+  try{if(remember.checked)localStorage.setItem(keyName,token);else localStorage.removeItem(keyName)}catch{msg.textContent='浏览器禁止保存，仅本次有效'}
+  pin.value='';const main=document.querySelector('main');main.style.opacity=0;main.style.transform='scale(1.05)';
+  setTimeout(()=>{document.open();document.write(html);document.close()},540)
+ }
+})();
+</script></html>

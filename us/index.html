@@ -9,20 +9,37 @@ h1{letter-spacing:.19em;font-size:29px;font-weight:500;margin:12px 0}small{lette
 input,button{display:block;margin:20px auto 0;border-radius:32px;width:90%;height:52px;text-align:center;color:inherit;font:inherit;border:1px solid #fff4;background:#21132b40}
 input{letter-spacing:.55em;padding-left:.55em;font-size:20px}input::placeholder{letter-spacing:.13em;font-size:14px;color:#edd4df}
 button{cursor:pointer;background:#ffd4cb;color:#633248;letter-spacing:.18em;transition:.4s}button:hover{transform:translateY(-2px)}p{font-size:13px;min-height:24px;color:#ffe0d6}
-</style><main><i></i><small>PRIVATE ARCHIVE</small><h1>我们之间</h1><form><input type="password" aria-label="六位密码" autocomplete="off" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="输入六位密码"><button>打开我们的故事</button></form><p role="status"></p></main>
+
+label{display:flex;justify-content:center;gap:8px;font-size:13px;align-items:center;margin-top:16px}
+#remember{width:16px;height:16px;accent-color:#b1617a;margin:0;padding:0}
+#forget{font-size:13px;height:34px;width:auto;margin:8px auto;background:none;border:none;color:#ffd4cb;text-decoration:underline}
+[hidden]{display:none!important}
+</style><main><i></i><small>PRIVATE ARCHIVE</small><h1>我们之间</h1><form><input type="password" aria-label="六位密码" autocomplete="off" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="输入六位密码"><button>打开我们的故事</button><label><input id="remember" type="checkbox">在我的设备上记住专属链接</label></form><button hidden id="forget">忘记此设备</button><p role="status"></p></main>
 <script>
 (()=>{
- const token=location.hash.slice(1),form=document.querySelector('form'),pin=form.querySelector('input'),btn=form.querySelector('button'),msg=document.querySelector('p');
- if(!/^[a-f0-9]{48}$/.test(token)){msg.textContent='请使用完整的专属链接打开';btn.disabled=pin.disabled=true;return}
+ const form=document.querySelector('form'),pin=form.querySelector('input'),btn=form.querySelector('button'),msg=document.querySelector('p');
+
+ const keyName='us.together.access.v1',remember=document.querySelector('#remember'),forget=document.querySelector('#forget');
+ let stored='',incoming=location.hash.slice(1);
+ try{stored=localStorage.getItem(keyName)||''}catch{remember.parentElement.hidden=true}
+ const valid=t=>/^[a-f0-9]{48}$/.test(t);
+ const token=valid(incoming)?incoming:stored;
+ if(valid(incoming))history.replaceState(null,'','/us/together/');
+ addEventListener('hashchange',()=>{if(valid(location.hash.slice(1)))location.reload()});
+ if(!valid(token)){form.hidden=true;msg.textContent='首次访问，请先打开完整的专属链接。';return}
+ remember.checked=stored===token;forget.hidden=!stored;
+ forget.onclick=()=>{localStorage.removeItem(keyName);location.replace('/us/together/')};
+ 
  form.onsubmit=async e=>{
   e.preventDefault();if(btn.disabled)return;btn.disabled=true;msg.textContent='正在打开…';
   let html;
   try{
-   const res=await fetch('archive.bin',{cache:'no-store'});if(!res.ok)throw Error();
+   const res=await fetch('/us/archive.bin',{cache:'no-store'});if(!res.ok)throw Error();
    const bytes=new Uint8Array(await res.arrayBuffer()),key=await crypto.subtle.importKey('raw',new TextEncoder().encode(token+':'+pin.value),'PBKDF2',false,['deriveKey']);
    const aes=await crypto.subtle.deriveKey({name:'PBKDF2',salt:bytes.slice(0,16),iterations:600000,hash:'SHA-256'},key,{name:'AES-GCM',length:256},false,['decrypt']);
    html=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(16,28)},aes,bytes.slice(28)));
   }catch(err){msg.textContent=err.name==='OperationError'?'密码或专属链接不正确':'加载失败，请检查网络后重试';pin.value='';pin.focus();btn.disabled=false;return}
+  try{if(remember.checked)localStorage.setItem(keyName,token);else localStorage.removeItem(keyName)}catch{msg.textContent='浏览器禁止保存，仅本次有效'}
   pin.value='';const main=document.querySelector('main');main.style.opacity=0;main.style.transform='scale(1.05)';
   setTimeout(()=>{document.open();document.write(html);document.close()},540)
  }
