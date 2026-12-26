@@ -1,4 +1,4 @@
-<!DOCTYPE html><html lang="zh-CN"> <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Zabbix 自动发现 GPU：把节点上的卡接进现有监控 · ImsayingOhh</title><meta name="description" content="在已有 Zabbix 体系里给 GPU 节点加监控，用 LLD 自动发现卡，指标走 UserParameter，告警走分级路由。"><link rel="canonical" href="https://ohhsong.github.io/2026/12/15/%E8%BF%90%E7%BB%B4%E6%89%8B%E5%86%8C/zabbix-gpu%E8%87%AA%E5%8A%A8%E5%8F%91%E7%8E%B0/"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="alternate" type="application/rss+xml" title="ImsayingOhh" href="/rss.xml"><meta name="author" content="Ohh"><meta name="theme-color" content="#F7F4ED"><meta property="og:type" content="article"><meta property="og:title" content="Zabbix 自动发现 GPU：把节点上的卡接进现有监控 · ImsayingOhh"><meta property="og:description" content="在已有 Zabbix 体系里给 GPU 节点加监控，用 LLD 自动发现卡，指标走 UserParameter，告警走分级路由。"><meta property="og:url" content="https://ohhsong.github.io/2026/12/15/%E8%BF%90%E7%BB%B4%E6%89%8B%E5%86%8C/zabbix-gpu%E8%87%AA%E5%8A%A8%E5%8F%91%E7%8E%B0/"><meta property="og:image" content="https://ohhsong.github.io/img/TX.webp"><meta property="og:site_name" content="ImsayingOhh"><meta property="og:locale" content="zh_CN"><meta name="twitter:card" content="summary_large_image"><script>
+<!DOCTYPE html><html lang="zh-CN"> <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Zabbix 监控多张 GPU，为什么只有第一张有数据？ · ImsayingOhh</title><meta name="description" content="单卡脚本里的 head -n 1 会漏掉其余设备。按 UUID 自动发现后，再逐卡核对温度和显存。"><link rel="canonical" href="https://ohhsong.github.io/2026/12/15/%E8%BF%90%E7%BB%B4%E6%89%8B%E5%86%8C/zabbix-gpu%E8%87%AA%E5%8A%A8%E5%8F%91%E7%8E%B0/"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="alternate" type="application/rss+xml" title="ImsayingOhh" href="/rss.xml"><meta name="author" content="Ohh"><meta name="theme-color" content="#F7F4ED"><meta property="og:type" content="article"><meta property="og:title" content="Zabbix 监控多张 GPU，为什么只有第一张有数据？ · ImsayingOhh"><meta property="og:description" content="单卡脚本里的 head -n 1 会漏掉其余设备。按 UUID 自动发现后，再逐卡核对温度和显存。"><meta property="og:url" content="https://ohhsong.github.io/2026/12/15/%E8%BF%90%E7%BB%B4%E6%89%8B%E5%86%8C/zabbix-gpu%E8%87%AA%E5%8A%A8%E5%8F%91%E7%8E%B0/"><meta property="og:image" content="https://ohhsong.github.io/img/TX.webp"><meta property="og:site_name" content="ImsayingOhh"><meta property="og:locale" content="zh_CN"><meta name="twitter:card" content="summary_large_image"><script>
       (function () {
         try {
           var forced = new URLSearchParams(location.search).get('theme');
@@ -10,7 +10,7 @@
           document.documentElement.dataset.theme = 'light';
         }
       })();
-    </script><link rel="stylesheet" href="/_astro/_path_.24iSXuVw.css"></head> <body> <a class="skip-link" href="#main">跳到正文</a> <!-- 指针柔光层：纯装饰，跟随鼠标；触摸/减少动效时不渲染 --> <div class="ambient" data-ambient aria-hidden="true"><i data-ambient-dot></i></div> <!-- 2D 阅读进度带：文章页顶部，滚动时推进；纯装饰 --> <div class="progress-track" data-progress aria-hidden="true"><i data-progress-bar></i></div> <header class="site-header"> <div class="container header-inner"> <a class="brand" href="/"> <span class="brand-mark" aria-hidden="true"><i>O</i><i>O</i></span> <span>ImsayingOhh</span> </a> <nav class="nav" aria-label="主导航"> <a class="nav-link" href="/archives/"> 文章 </a><a class="nav-link" href="/docs/"> 文档 </a><a class="nav-link" href="/tags/"> 标签 </a><a class="nav-link" href="/about/"> 关于 </a><a class="nav-link" href="/link/"> 友链 </a> </nav> <div class="header-actions"> <button class="icon-btn search-btn" type="button" data-search-open aria-label="搜索文章"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"> <circle cx="11" cy="11" r="7"></circle> <path d="m20 20-3.5-3.5"></path> </svg> </button> <dialog class="search-dialog" data-search-dialog aria-label="站内搜索"> <div class="search-panel"> <div class="search-field"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"> <circle cx="11" cy="11" r="7"></circle> <path d="m20 20-3.5-3.5"></path> </svg> <input type="search" class="search-input" placeholder="搜索标题、摘要或标签…" autocomplete="off" spellcheck="false" data-search-input> <kbd class="search-kbd">Esc</kbd> </div> <div class="search-results" data-search-results> <p class="search-hint">输入关键词开始搜索</p> </div> </div> </dialog>  <script>
+    </script><link rel="stylesheet" href="/_astro/_path_.BoBk547u.css"></head> <body> <a class="skip-link" href="#main">跳到正文</a> <!-- 指针柔光层：纯装饰，跟随鼠标；触摸/减少动效时不渲染 --> <div class="ambient" data-ambient aria-hidden="true"><i data-ambient-dot></i></div> <!-- 2D 阅读进度带：文章页顶部，滚动时推进；纯装饰 --> <div class="progress-track" data-progress aria-hidden="true"><i data-progress-bar></i></div> <header class="site-header"> <div class="container header-inner"> <a class="brand" href="/"> <span class="brand-mark" aria-hidden="true"><i>O</i><i>O</i></span> <span>ImsayingOhh</span> </a> <nav class="nav" aria-label="主导航"> <a class="nav-link" href="/archives/"> 文章 </a><a class="nav-link" href="/docs/"> 文档 </a><a class="nav-link" href="/tags/"> 标签 </a><a class="nav-link" href="/about/"> 关于 </a><a class="nav-link" href="/link/"> 友链 </a> </nav> <div class="header-actions"> <button class="icon-btn search-btn" type="button" data-search-open aria-label="搜索文章"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"> <circle cx="11" cy="11" r="7"></circle> <path d="m20 20-3.5-3.5"></path> </svg> </button> <dialog class="search-dialog" data-search-dialog aria-label="站内搜索"> <div class="search-panel"> <div class="search-field"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"> <circle cx="11" cy="11" r="7"></circle> <path d="m20 20-3.5-3.5"></path> </svg> <input type="search" class="search-input" placeholder="搜索标题、摘要或标签…" autocomplete="off" spellcheck="false" data-search-input> <kbd class="search-kbd">Esc</kbd> </div> <div class="search-results" data-search-results> <p class="search-hint">输入关键词开始搜索</p> </div> </div> </dialog>  <script>
   (function () {
     var dialog = document.querySelector('[data-search-dialog]');
     var opener = document.querySelector('[data-search-open]');
@@ -122,152 +122,44 @@
       }
     });
   })();
-</script> <a class="icon-btn" href="https://github.com/OhhSong" target="_blank" rel="noopener noreferrer" aria-label="GitHub"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">    <path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.9a3.4 3.4 0 0 0-.9-2.6c3-.3 6.2-1.5 6.2-6.7A5.2 5.2 0 0 0 18.9 3 4.9 4.9 0 0 0 18.8 0S17.6-.4 15 1.3a13.4 13.4 0 0 0-6 0C6.4-.4 5.2 0 5.2 0a4.9 4.9 0 0 0-.1 3A5.2 5.2 0 0 0 3.7 6.8c0 5.2 3.2 6.4 6.2 6.7a3.4 3.4 0 0 0-.9 2.6V22"></path>    </svg> </a> <button class="icon-btn" type="button" data-theme-toggle aria-label="切换深色模式"> <span class="icon-sun"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">  <circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>      </svg></span> <span class="icon-moon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">   <path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.8 6.8 0 0 0 10.5 10.5Z"></path>     </svg></span> </button> </div> </div> </header> <main id="main">  <article> <header class="post-header"> <div class="container"> <nav class="breadcrumb" aria-label="面包屑">  <a href="/">首页</a> <span>/</span> <a href="/docs/">文档</a> <span>/</span> <a href="/docs/monitoring/">监控与告警</a>  </nav> <h1 class="post-title">Zabbix 自动发现 GPU：把节点上的卡接进现有监控</h1> <p class="post-desc">在已有 Zabbix 体系里给 GPU 节点加监控，用 LLD 自动发现卡，指标走 UserParameter，告警走分级路由。</p> <div class="post-meta"> <time datetime="2026-12-15T05:40:00.000Z">2026年12月15日</time> <span class="dot" aria-hidden="true"></span> <span>3 分钟阅读</span>  <span class="dot" aria-hidden="true"></span> <a class="tag" href="/categories/%E8%BF%90%E7%BB%B4%E6%89%8B%E5%86%8C/">运维手册</a> <a class="tag" href="/tags/Zabbix/">Zabbix</a><a class="tag" href="/tags/GPU/">GPU</a><a class="tag" href="/tags/%E8%87%AA%E5%8A%A8%E5%8F%91%E7%8E%B0/">自动发现</a><a class="tag" href="/tags/%E7%9B%91%E6%8E%A7/">监控</a>  <span class="dot" aria-hidden="true"></span> <a class="tag" href="/docs/monitoring/">监控与告警</a>  </div> </div> </header> <div class="container">  <div class="post-layout"> <div class="prose"> <h2 id="一句话定位">一句话定位</h2>
-<p>前面讲 GPU 监控的那篇留了条尾巴：<strong>「把 GPU 指标挂到 Zabbix 上」具体怎么做</strong>。这篇是我的主场——监控体系本来就是我的活。讲清楚怎么用 Zabbix 的自动发现把节点上的卡接进来，以及告警怎么走已有的分级路由。</p>
-<h2 id="为什么用-lld-而不是写死">为什么用 LLD 而不是写死</h2>
-<p>一台 GPU 节点可能有 1 张、4 张、8 张卡。<strong>如果每个 GPU 建一组手工监控项，节点一换卡就要重配。</strong> Zabbix 的低级自动发现（Low-Level Discovery, LLD）能先发现「这台机器上有几张卡、每张卡叫什么」，再按模板自动为每张卡生成监控项。</p>
-<p>对运维来说好处是：新节点接入只要挂模板，不需要逐个配。</p>
-<h2 id="核心概念">核心概念</h2>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-<table><thead><tr><th>名词</th><th>作用</th></tr></thead><tbody><tr><td>LLD 发现规则</td><td>定期执行一个脚本，返回 JSON 让 Zabbix 知道「发现了哪些 GPU」</td></tr><tr><td>监控项原型</td><td>每条发现出来的 GPU 会自动套用一次</td></tr><tr><td>触发器原型</td><td>每个 GPU 自动生成「温度高」「显存满」之类的告警</td></tr><tr><td>UserParameter</td><td>Zabbix Agent 里定义的自定义采集命令</td></tr></tbody></table>
-<h2 id="步骤一写发现脚本">步骤一：写发现脚本</h2>
-<p>Agent 侧放两个脚本。发现脚本输出 Zabbix 要的 JSON：</p>
-<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#8B8B8B94">#!/usr/bin/env bash</span></span>
-<span class="line"><span style="color:#8B8B8B94"># /etc/zabbix/scripts/gpu_discovery.sh</span></span>
-<span class="line"><span style="color:#8B8B8B94"># 输出形如 {"data":[{"{#GPUINDEX}":"0"},{"{#GPUINDEX}":"1"}]}</span></span>
-<span class="line"><span style="color:#FFF">first</span><span style="color:#A0A0A0">=</span><span style="color:#99FFE4">1</span></span>
-<span class="line"><span style="color:#FFC799">echo</span><span style="color:#99FFE4"> -n</span><span style="color:#99FFE4"> '{"data":['</span></span>
-<span class="line"><span style="color:#FFC799">nvidia-smi</span><span style="color:#99FFE4"> --query-gpu=index</span><span style="color:#99FFE4"> --format=csv,noheader,nounits</span><span style="color:#A0A0A0"> |</span><span style="color:#A0A0A0"> while</span><span style="color:#FFC799"> read</span><span style="color:#99FFE4"> -r</span><span style="color:#99FFE4"> idx</span><span style="color:#FFF">; </span><span style="color:#A0A0A0">do</span></span>
-<span class="line"><span style="color:#FFF">  idx</span><span style="color:#A0A0A0">=</span><span style="color:#FFF">$(</span><span style="color:#FFC799">echo</span><span style="color:#99FFE4"> "</span><span style="color:#FFF">$idx</span><span style="color:#99FFE4">"</span><span style="color:#A0A0A0"> |</span><span style="color:#FFC799"> tr</span><span style="color:#99FFE4"> -d</span><span style="color:#99FFE4"> ' '</span><span style="color:#FFF">)</span></span>
-<span class="line"><span style="color:#FFF">  [ </span><span style="color:#A0A0A0">-z</span><span style="color:#99FFE4"> "</span><span style="color:#FFF">$idx</span><span style="color:#99FFE4">"</span><span style="color:#FFF"> ] &#x26;&#x26; </span><span style="color:#A0A0A0">continue</span></span>
-<span class="line"><span style="color:#A0A0A0">  if</span><span style="color:#FFF"> [ $first </span><span style="color:#A0A0A0">-eq</span><span style="color:#FFC799"> 0</span><span style="color:#FFF"> ]; </span><span style="color:#A0A0A0">then</span><span style="color:#FFC799"> echo</span><span style="color:#99FFE4"> -n</span><span style="color:#99FFE4"> ','</span><span style="color:#FFF">; </span><span style="color:#A0A0A0">fi</span></span>
-<span class="line"><span style="color:#FFF">  first</span><span style="color:#A0A0A0">=</span><span style="color:#99FFE4">0</span></span>
-<span class="line"><span style="color:#FFC799">  printf</span><span style="color:#99FFE4"> '{"{#GPUINDEX}":"%s"}'</span><span style="color:#99FFE4"> "</span><span style="color:#FFF">$idx</span><span style="color:#99FFE4">"</span></span>
-<span class="line"><span style="color:#A0A0A0">done</span></span>
-<span class="line"><span style="color:#FFC799">echo</span><span style="color:#99FFE4"> ']}'</span></span></code></pre>
-<p>采集脚本（取单张卡的指标）：</p>
-<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#8B8B8B94">#!/usr/bin/env bash</span></span>
-<span class="line"><span style="color:#8B8B8B94"># /etc/zabbix/scripts/gpu_item.sh &#x3C;index> &#x3C;metric></span></span>
-<span class="line"><span style="color:#FFF">IDX</span><span style="color:#A0A0A0">=</span><span style="color:#99FFE4">"</span><span style="color:#FFF">$1</span><span style="color:#99FFE4">"</span><span style="color:#FFF">; METRIC</span><span style="color:#A0A0A0">=</span><span style="color:#99FFE4">"</span><span style="color:#FFF">$2</span><span style="color:#99FFE4">"</span></span>
-<span class="line"><span style="color:#A0A0A0">case</span><span style="color:#99FFE4"> "</span><span style="color:#FFF">$METRIC</span><span style="color:#99FFE4">"</span><span style="color:#A0A0A0"> in</span></span>
-<span class="line"><span style="color:#A0A0A0">  temp</span><span style="color:#A0A0A0">)</span><span style="color:#FFC799">    nvidia-smi</span><span style="color:#99FFE4"> --query-gpu=temperature.gpu</span><span style="color:#99FFE4"> --format=csv,noheader,nounits</span><span style="color:#99FFE4"> -i</span><span style="color:#99FFE4"> "</span><span style="color:#FFF">$IDX</span><span style="color:#99FFE4">"</span><span style="color:#FFF"> ;;</span></span>
-<span class="line"><span style="color:#A0A0A0">  power</span><span style="color:#A0A0A0">)</span><span style="color:#FFC799">   nvidia-smi</span><span style="color:#99FFE4"> --query-gpu=power.draw</span><span style="color:#99FFE4"> --format=csv,noheader,nounits</span><span style="color:#99FFE4"> -i</span><span style="color:#99FFE4"> "</span><span style="color:#FFF">$IDX</span><span style="color:#99FFE4">"</span><span style="color:#FFF"> ;;</span></span>
-<span class="line"><span style="color:#A0A0A0">  mem_used</span><span style="color:#A0A0A0">)</span><span style="color:#FFC799"> nvidia-smi</span><span style="color:#99FFE4"> --query-gpu=memory.used</span><span style="color:#99FFE4"> --format=csv,noheader,nounits</span><span style="color:#99FFE4"> -i</span><span style="color:#99FFE4"> "</span><span style="color:#FFF">$IDX</span><span style="color:#99FFE4">"</span><span style="color:#FFF"> ;;</span></span>
-<span class="line"><span style="color:#A0A0A0">  mem_total</span><span style="color:#A0A0A0">)</span><span style="color:#FFC799"> nvidia-smi</span><span style="color:#99FFE4"> --query-gpu=memory.total</span><span style="color:#99FFE4"> --format=csv,noheader,nounits</span><span style="color:#99FFE4"> -i</span><span style="color:#99FFE4"> "</span><span style="color:#FFF">$IDX</span><span style="color:#99FFE4">"</span><span style="color:#FFF"> ;;</span></span>
-<span class="line"><span style="color:#A0A0A0">  util</span><span style="color:#A0A0A0">)</span><span style="color:#FFC799">    nvidia-smi</span><span style="color:#99FFE4"> --query-gpu=utilization.gpu</span><span style="color:#99FFE4"> --format=csv,noheader,nounits</span><span style="color:#99FFE4"> -i</span><span style="color:#99FFE4"> "</span><span style="color:#FFF">$IDX</span><span style="color:#99FFE4">"</span><span style="color:#FFF"> ;;</span></span>
-<span class="line"><span style="color:#A0A0A0">esac</span></span></code></pre>
-<h2 id="步骤二在-agent-里注册">步骤二：在 Agent 里注册</h2>
-<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="ini"><code><span class="line"><span style="color:#8B8B8B94"># /etc/zabbix/zabbix_agent2.d/gpu.conf</span></span>
-<span class="line"><span style="color:#FFC799">UserParameter</span><span style="color:#FFF">=gpu.discovery,/etc/zabbix/scripts/gpu_discovery.sh</span></span>
-<span class="line"><span style="color:#FFC799">UserParameter</span><span style="color:#FFF">=gpu.item[*],/etc/zabbix/scripts/gpu_item.sh $1 $2</span></span></code></pre>
-<p>重启 Agent，在服务端测：</p>
-<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#FFC799">zabbix_get</span><span style="color:#99FFE4"> -s</span><span style="color:#A0A0A0"> &#x3C;</span><span style="color:#99FFE4">agent-i</span><span style="color:#FFF">p</span><span style="color:#A0A0A0">></span><span style="color:#99FFE4"> -k</span><span style="color:#99FFE4"> gpu.discovery</span></span></code></pre>
-<p>返回 JSON 就通了。</p>
-<h2 id="步骤三建模板">步骤三：建模板</h2>
-<p>Zabbix 后台里新建模板（如「NVIDIA GPU by nvidia-smi」），加一条「自动发现」规则，键值填 <code>gpu.discovery</code>，然后为它建监控项原型：</p>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-<table><thead><tr><th>名称</th><th>键值</th><th>单位</th></tr></thead><tbody><tr><td>GPU {#GPUINDEX} 温度</td><td><code>gpu.item[{#GPUINDEX},temp]</code></td><td>℃</td></tr><tr><td>GPU {#GPUINDEX} 功耗</td><td><code>gpu.item[{#GPUINDEX},power]</code></td><td>W</td></tr><tr><td>GPU {#GPUINDEX} 显存已用</td><td><code>gpu.item[{#GPUINDEX},mem_used]</code></td><td>MiB</td></tr><tr><td>GPU {#GPUINDEX} 显存总量</td><td><code>gpu.item[{#GPUINDEX},mem_total]</code></td><td>MiB</td></tr><tr><td>GPU {#GPUINDEX} 利用率</td><td><code>gpu.item[{#GPUINDEX},util]</code></td><td>%</td></tr></tbody></table>
-<p>再给显存建一条计算项（已用 ÷ 总量 × 100），触发器设「> 95% 持续 5 分钟」。</p>
-<h2 id="步骤四告警接入既有分级路由">步骤四：告警接入既有分级路由</h2>
-<p>这套体系里原本就有告警分级路由（P1/P2/P3 对应的触达方式）。GPU 告警建议这样分：</p>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-<table><thead><tr><th>告警</th><th>级别</th><th>理由</th></tr></thead><tbody><tr><td>显存 > 95% 持续 5 分钟</td><td>P2</td><td>可能是训练任务要 OOM，需要通知负责人</td></tr><tr><td>温度 > 85℃ 持续 5 分钟</td><td>P2</td><td>会降频，影响训练速度</td></tr><tr><td>显卡掉线（指标消失）</td><td>P1</td><td>直接影响任务</td></tr><tr><td>XID 报错</td><td>P1</td><td>硬件可能坏了</td></tr></tbody></table>
-<p><strong>不要给「利用率低」建告警</strong>。空闲是正常状态。</p>
-<h2 id="常见问题">常见问题</h2>
-<p><strong>发现规则返回空。</strong> 先手工跑脚本看输出。<code>nvidia-smi</code> 在 Agent 的运行用户下能不能执行？权限是这条路上最常见的坑。</p>
-<p><strong>发现到了但监控项没数据。</strong> 看 <code>zabbix_get</code> 返回值，再看是不是脚本输出带了多余空格或换行，导致 Zabbix 解析失败。</p>
-<p><strong>监控项太多把 Agent 压垮。</strong> 一台 8 卡机是 8 × 5 = 40 个监控项，量很小。真正要担心的是采集频率，不要设成 1 秒一次。</p>
-<p><strong>能不能不用脚本直接走 DCGM？</strong> 能，Zabbix 也可以接 Prometheus 的数据（通过 Prometheus 的 exporter 或 Zabbix 7 的 Prometheus 模式）。但那是另一套架构，这里写的是「全站都是 Zabbix，怎么把 GPU 塞进去」。</p>
-<h2 id="总结">总结</h2>
-<p>在 Zabbix 里接 GPU 就四步：<strong>发现脚本 + 采集脚本 → UserParameter 注册 → 模板与原型 → 告警分级</strong>。核心思想是复用已有的体系：LLD 自动发现、分级路由、告警通知，不新起一套监控系统。</p>
-<p>这样 GPU 节点和普通服务器在同一张图、同一套告警里，值班的人不需要再学第二套。</p> <nav class="post-nav" aria-label="上下篇"> <a href="/2026/12/15/运维手册/gpu-nvlink学习路线/"> <span class="label">← 上一篇</span> <span class="title">我是怎么补 NVLink、RDMA 这一块知识的：一份学习路线</span> </a> <span></span> </nav> <nav class="doc-related" aria-label="同分类文档"> <p class="doc-related-title">「监控与告警」其他文档</p> <ul> <li><a href="/2025/09/18/运维手册/zabbix监控与告警配置/">Zabbix 监控与告警配置手册</a></li><li><a href="/2026/09/02/运维手册/zabbix代理节点规范/">Zabbix 代理节点与 Agent 接入规范</a></li><li><a href="/2022/11/30/运维手册/zabbix日常巡检/">Zabbix 日常巡检与维护窗口管理</a></li> </ul> </nav> <section class="comments" id="comments"> <h2 class="comments-title">评论</h2> <div class="giscus" data-giscus data-repo="OhhSong/OhhSong.github.io" data-repo-id="R_kgDOLEEmVg" data-category="Announcements" data-category-id="DIC_kwDOLEEmVs4DJLgE" data-mapping="pathname" data-reactions-enabled="1" data-input-position="top" data-lang="zh-CN" data-loading="lazy"> <p style="color: var(--muted); font-size: .9rem">正在加载评论…</p> </div> </section> <script>
+</script> <a class="icon-btn" href="https://github.com/OhhSong" target="_blank" rel="noopener noreferrer" aria-label="GitHub"> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">    <path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.9a3.4 3.4 0 0 0-.9-2.6c3-.3 6.2-1.5 6.2-6.7A5.2 5.2 0 0 0 18.9 3 4.9 4.9 0 0 0 18.8 0S17.6-.4 15 1.3a13.4 13.4 0 0 0-6 0C6.4-.4 5.2 0 5.2 0a4.9 4.9 0 0 0-.1 3A5.2 5.2 0 0 0 3.7 6.8c0 5.2 3.2 6.4 6.2 6.7a3.4 3.4 0 0 0-.9 2.6V22"></path>    </svg> </a> <button class="icon-btn" type="button" data-theme-toggle aria-label="切换深色模式"> <span class="icon-sun"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">  <circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>      </svg></span> <span class="icon-moon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">   <path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.8 6.8 0 0 0 10.5 10.5Z"></path>     </svg></span> </button> </div> </div> </header> <main id="main">  <article> <header class="post-header"> <div class="container"> <nav class="breadcrumb" aria-label="面包屑">  <a href="/">首页</a> <span>/</span> <a href="/docs/">文档</a> <span>/</span> <a href="/docs/monitoring/">监控与告警</a>  </nav> <h1 class="post-title">Zabbix 监控多张 GPU，为什么只有第一张有数据？</h1> <p class="post-desc">单卡脚本里的 head -n 1 会漏掉其余设备。按 UUID 自动发现后，再逐卡核对温度和显存。</p> <div class="post-meta"> <time datetime="2026-12-15T05:40:00.000Z">2026年12月15日</time> <span class="dot" aria-hidden="true"></span> <span>2 分钟阅读</span>  <span class="dot" aria-hidden="true"></span> <a class="tag" href="/categories/%E6%8A%80%E6%9C%AF%E7%AC%94%E8%AE%B0/">技术笔记</a> <a class="tag" href="/tags/Zabbix/">Zabbix</a><a class="tag" href="/tags/GPU/">GPU</a><a class="tag" href="/tags/%E8%87%AA%E5%8A%A8%E5%8F%91%E7%8E%B0/">自动发现</a><a class="tag" href="/tags/%E7%9B%91%E6%8E%A7/">监控</a>  <span class="dot" aria-hidden="true"></span> <a class="tag" href="/docs/monitoring/">监控与告警</a>  </div> </div> </header> <div class="container">  <div class="post-layout"> <div class="prose"> <p>翻以前 Ubuntu 上的采集脚本，温度这一项是这么取的：</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#FFC799">nvidia-smi</span><span style="color:#99FFE4"> --query-gpu=temperature.gpu</span><span style="color:#99FFE4"> --format=csv,noheader,nounits</span><span style="color:#A0A0A0"> |</span><span style="color:#FFC799"> head</span><span style="color:#99FFE4"> -n</span><span style="color:#FFC799"> 1</span></span></code></pre>
+<p>单卡机器上没问题。多卡机器上命令也成功，图还一直有值，偏偏第二张卡过热时看不出来。</p>
+<h2 id="先列出所有卡">先列出所有卡</h2>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="bash"><code><span class="line"><span style="color:#FFC799">nvidia-smi</span><span style="color:#99FFE4"> --query-gpu=index,uuid,name,temperature.gpu,memory.used</span><span style="color:#99FFE4"> --format=csv</span></span></code></pre>
+<p>保留 index 方便现场对照。监控项的键用 UUID，避免重启后枚举顺序变化，把两张卡的历史画在一起。换卡后 UUID 会变，旧历史按模板的失效资源保留策略处理。这里按整卡采集，不统计 MIG 实例。</p>
+<h2 id="让-agent-返回发现结果">让 Agent 返回发现结果</h2>
+<p>下面是按原单卡脚本改写的示例。把发现脚本保存为 <code>/etc/zabbix/scripts/gpu_discovery.py</code>，先用 Agent 运行账号在测试机验证。采集失败要让检查报错，不能当成“正常发现零张卡”。</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="python"><code><span class="line"><span style="color:#A0A0A0">import</span><span style="color:#FFF"> json</span></span>
+<span class="line"><span style="color:#A0A0A0">import</span><span style="color:#FFF"> subprocess</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:#FFF">result </span><span style="color:#A0A0A0">=</span><span style="color:#FFF"> subprocess.run(</span></span>
+<span class="line"><span style="color:#FFF">    [</span><span style="color:#99FFE4">"nvidia-smi"</span><span style="color:#FFF">, </span><span style="color:#99FFE4">"--query-gpu=uuid,index"</span><span style="color:#FFF">, </span><span style="color:#99FFE4">"--format=csv,noheader,nounits"</span><span style="color:#FFF">],</span></span>
+<span class="line"><span style="color:#FFF">    check</span><span style="color:#A0A0A0">=</span><span style="color:#FFF">True, capture_output</span><span style="color:#A0A0A0">=</span><span style="color:#FFF">True, text</span><span style="color:#A0A0A0">=</span><span style="color:#FFF">True, timeout</span><span style="color:#A0A0A0">=</span><span style="color:#FFC799">5</span><span style="color:#FFF">,</span></span>
+<span class="line"><span style="color:#FFF">)</span></span>
+<span class="line"><span style="color:#FFF">rows </span><span style="color:#A0A0A0">=</span><span style="color:#FFF"> []</span></span>
+<span class="line"><span style="color:#A0A0A0">for</span><span style="color:#FFF"> line </span><span style="color:#A0A0A0">in</span><span style="color:#FFF"> result.stdout.splitlines():</span></span>
+<span class="line"><span style="color:#FFF">    uuid, index </span><span style="color:#A0A0A0">=</span><span style="color:#FFC799"> map</span><span style="color:#FFF">(</span><span style="color:#FFC799">str</span><span style="color:#FFF">.strip, line.split(</span><span style="color:#99FFE4">","</span><span style="color:#FFF">))</span></span>
+<span class="line"><span style="color:#A0A0A0">    if</span><span style="color:#A0A0A0"> not</span><span style="color:#FFF"> uuid.startswith(</span><span style="color:#99FFE4">"GPU-"</span><span style="color:#FFF">) </span><span style="color:#A0A0A0">or</span><span style="color:#A0A0A0"> not</span><span style="color:#FFF"> index.isdigit():</span></span>
+<span class="line"><span style="color:#A0A0A0">        raise</span><span style="color:#FFC799"> ValueError</span><span style="color:#FFF">(</span><span style="color:#99FFE4">"unexpected GPU row"</span><span style="color:#FFF">)</span></span>
+<span class="line"><span style="color:#FFF">    rows.append({</span><span style="color:#99FFE4">"{#GPUUUID}"</span><span style="color:#FFF">: uuid, </span><span style="color:#99FFE4">"{#GPUINDEX}"</span><span style="color:#FFF">: index})</span></span>
+<span class="line"><span style="color:#A0A0A0">if</span><span style="color:#A0A0A0"> not</span><span style="color:#FFF"> rows:</span></span>
+<span class="line"><span style="color:#A0A0A0">    raise</span><span style="color:#FFC799"> RuntimeError</span><span style="color:#FFF">(</span><span style="color:#99FFE4">"no GPUs returned on a GPU host"</span><span style="color:#FFF">)</span></span>
+<span class="line"><span style="color:#FFC799">print</span><span style="color:#FFF">(json.dumps(rows))</span></span></code></pre>
+<h2 id="建两条监控项原型试采">建两条监控项原型试采</h2>
+<p>先确认 Agent 实际加载的配置目录。以下是 UserParameter 示例，脚本和配置只允许管理员修改。把命令里的程序路径换成测试机的实际路径。</p>
+<pre class="astro-code vesper" style="background-color:#101010;color:#FFF; overflow-x: auto; white-space: pre-wrap; word-wrap: break-word;" tabindex="0" data-language="ini"><code><span class="line"><span style="color:#FFC799">UserParameter</span><span style="color:#FFF">=gpu.discovery,/usr/bin/python3 /etc/zabbix/scripts/gpu_discovery.py</span></span>
+<span class="line"><span style="color:#FFC799">UserParameter</span><span style="color:#FFF">=gpu.temp[*],/usr/bin/nvidia-smi -i </span><span style="color:#99FFE4">"$1"</span><span style="color:#FFF"> --</span><span style="color:#FFC799">query-gpu</span><span style="color:#FFF">=temperature.gpu --</span><span style="color:#FFC799">format</span><span style="color:#FFF">=csv,noheader,nounits</span></span>
+<span class="line"><span style="color:#FFC799">UserParameter</span><span style="color:#FFF">=gpu.mem[*],/usr/bin/nvidia-smi -i </span><span style="color:#99FFE4">"$1"</span><span style="color:#FFF"> --</span><span style="color:#FFC799">query-gpu</span><span style="color:#FFF">=memory.used --</span><span style="color:#FFC799">format</span><span style="color:#FFF">=csv,noheader,nounits</span></span></code></pre>
+<p>发现规则使用 <code>gpu.discovery</code>。温度原型填 <code>gpu.temp[{#GPUUUID}]</code>，单位 ℃。显存原型填 <code>gpu.mem[{#GPUUUID}]</code>，单位 MiB。显示名里带上 <code>{#GPUINDEX}</code>，值班时就能对上命令行。</p>
+<h2 id="验收时要查第二张卡">验收时要查第二张卡</h2>
+<ol>
+<li>对比设备清单和发现结果的 UUID 集合，确认数量和对应关系。</li>
+<li>在“最新数据”里分别查两张卡的采集时间和读数，再用对应 UUID 单查。温度偶尔相同，不能只凭曲线相似判断取错卡。</li>
+<li>没有数据时先查 Agent 用户的执行权限、驱动和超时。遇到 N/A 保留缺测，别补零。发现规则报错与设备消失要分开告警。</li>
+</ol>
+<p>原始记录是单卡采集。这里的多卡改法还需要在有多张卡的测试节点上验收。</p>
+<p>参考 <a href="https://www.zabbix.com/documentation/current/en/manual/discovery/low_level_discovery">Zabbix 自动发现</a> 和 <a href="https://docs.nvidia.com/deploy/nvidia-smi/index.html">NVIDIA SMI 设备标识</a>。</p> <nav class="post-nav" aria-label="上下篇"> <a href="/2026/12/15/运维手册/gpu-nvlink学习路线/"> <span class="label">← 上一篇</span> <span class="title">单卡能查到哪些互联信息？从 NVLink 说起</span> </a> <a class="next" href="/2026/12/19/notes/cmdb-impact/"> <span class="label">下一篇 →</span> <span class="title">宿主机报硬件故障，怎么查受影响的业务？</span> </a> </nav> <nav class="doc-related" aria-label="同分类文档"> <p class="doc-related-title">「监控与告警」其他文档</p> <ul> <li><a href="/2025/09/18/运维手册/zabbix监控与告警配置/">Zabbix 监控与告警配置手册</a></li><li><a href="/2026/09/02/运维手册/zabbix代理节点规范/">Zabbix 代理节点与 Agent 接入规范</a></li><li><a href="/2022/11/30/运维手册/zabbix日常巡检/">Zabbix 日常巡检与维护窗口管理</a></li><li><a href="/2026/02/05/notes/cmdb-template/">从模板克隆虚机，CMDB 为什么只剩一条记录？</a></li><li><a href="/2026/12/19/notes/cmdb-impact/">宿主机报硬件故障，怎么查受影响的业务？</a></li><li><a href="/2026/12/26/notes/alert-replay/">同一块盘报了三次故障，工单要开几张？</a></li> </ul> </nav> <section class="comments" id="comments"> <h2 class="comments-title">评论</h2> <div class="giscus" data-giscus data-repo="OhhSong/OhhSong.github.io" data-repo-id="R_kgDOLEEmVg" data-category="Announcements" data-category-id="DIC_kwDOLEEmVs4DJLgE" data-mapping="pathname" data-reactions-enabled="1" data-input-position="top" data-lang="zh-CN" data-loading="lazy"> <p style="color: var(--muted); font-size: .9rem">正在加载评论…</p> </div> </section> <script>
   (function () {
     var host = document.querySelector('[data-giscus]');
     if (!host) return;
@@ -321,7 +213,7 @@
       );
     });
   })();
-</script> </div> <nav class="toc" aria-label="目录" data-toc><p class="toc-title">目录</p><ol><li class="depth-2"><a href="#一句话定位">一句话定位</a></li><li class="depth-2"><a href="#为什么用-lld-而不是写死">为什么用 LLD 而不是写死</a></li><li class="depth-2"><a href="#核心概念">核心概念</a></li><li class="depth-2"><a href="#步骤一写发现脚本">步骤一：写发现脚本</a></li><li class="depth-2"><a href="#步骤二在-agent-里注册">步骤二：在 Agent 里注册</a></li><li class="depth-2"><a href="#步骤三建模板">步骤三：建模板</a></li><li class="depth-2"><a href="#步骤四告警接入既有分级路由">步骤四：告警接入既有分级路由</a></li><li class="depth-2"><a href="#常见问题">常见问题</a></li><li class="depth-2"><a href="#总结">总结</a></li></ol></nav><script>
+</script> </div> <nav class="toc" aria-label="目录" data-toc><p class="toc-title">目录</p><ol><li class="depth-2"><a href="#先列出所有卡">先列出所有卡</a></li><li class="depth-2"><a href="#让-agent-返回发现结果">让 Agent 返回发现结果</a></li><li class="depth-2"><a href="#建两条监控项原型试采">建两条监控项原型试采</a></li><li class="depth-2"><a href="#验收时要查第二张卡">验收时要查第二张卡</a></li></ol></nav><script>
   (function () {
     var nav = document.querySelector('[data-toc]');
     if (!nav) return;
@@ -347,7 +239,7 @@
     );
     targets.forEach(function (t) { observer.observe(t); });
   })();
-</script> </div> </div> </article>  </main> <footer class="site-footer"> <div class="container"> <div class="footer-grid"> <div> <p class="footer-brand">ImsayingOhh</p> <p class="footer-note">2022 年开始写，前两年是学生时期的笔记，之后多是工作里遇到的运维问题。副题「椿萱并茂，棠棣同馨」出自《诗经》，说的是家人安好。🍊</p> </div> <div> <p class="footer-title">浏览</p> <div class="footer-links"> <a href="/">首页</a> <a href="/archives/">归档</a> <a href="/tags/">标签</a> <a href="/about/">关于</a> </div> </div> <div> <p class="footer-title">联系</p> <div class="footer-links"> <a href="https://github.com/OhhSong" target="_blank" rel="noopener noreferrer"> GitHub </a><a href="mailto:2727125213@qq.com" rel="noopener noreferrer"> 邮箱 </a><a href="/rss.xml" rel="noopener noreferrer"> RSS </a> </div> </div> </div> <div class="footer-bottom"> <span>© 2024–2026 Ohh</span> <span>Astro 5 静态生成 · 无广告 · 源码在 <a href="https://github.com/OhhSong" target="_blank" rel="noopener noreferrer">GitHub</a></span> </div> </div> </footer> <script>
+</script> </div> </div> </article>  </main> <footer class="site-footer"> <div class="container"> <div class="footer-grid"> <div> <p class="footer-brand">ImsayingOhh</p> <p class="footer-note">椿萱并茂，棠棣同馨</p> </div> <div> <p class="footer-title">浏览</p> <div class="footer-links"> <a href="/">首页</a> <a href="/archives/">归档</a> <a href="/tags/">标签</a> <a href="/about/">关于</a> </div> </div> <div> <p class="footer-title">联系</p> <div class="footer-links"> <a href="https://github.com/OhhSong" target="_blank" rel="noopener noreferrer"> GitHub </a><a href="mailto:2727125213@qq.com" rel="noopener noreferrer"> 邮箱 </a><a href="/rss.xml" rel="noopener noreferrer"> RSS </a> </div> </div> </div> <div class="footer-bottom"> <span>© 2024–2026 Ohh</span> <span><a href="https://github.com/OhhSong" target="_blank" rel="noopener noreferrer">GitHub</a></span> </div> </div> </footer> <script>
       (function () {
         var btn = document.querySelector('[data-theme-toggle]');
         if (!btn) return;
